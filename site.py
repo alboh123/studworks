@@ -6738,7 +6738,7 @@ except Exception as _e:
 if __name__ == "__main__":
     threading.Thread(target=timeout_worker, daemon=True).start()
     st = load_settings()
-    print("=" * 76)
+    print("=" * 76) 
     print("StudWorks — http://127.0.0.1:5000")
     print("Доступ: admin/admin123 · student/student123 · author/author123 · client_1/stud123")
     print(f"Авто-приёмка: {st['auto_accept_days']} дн. · Правки: {st['max_revisions']} · "
