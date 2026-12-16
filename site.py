@@ -23,7 +23,7 @@ from urllib.parse import urlencode
 
 import flask
 from flask import (Flask, Response, abort, flash, g, has_request_context, jsonify,
-                   redirect, render_template, request, send_from_directory,
+                   redirect, render_template, render_template_string, request, send_from_directory,
                    session, url_for)
 from jinja2 import DictLoader
 from markupsafe import Markup, escape
@@ -1638,6 +1638,88 @@ Sitemap: {base_url}/sitemap.xml
 """
     return Response(robots, mimetype="text/plain")
 
+@app.route("/privacy")
+def privacy():
+    """Страница политики конфиденциальности."""
+    return render_template_string("""
+{% extends "base.html" %}
+{% block title %}Политика конфиденциальности — StudWorks{% endblock %}
+{% block meta_description %}Политика конфиденциальности платформы StudWorks.{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>Политика конфиденциальности</h1><p class="page-sub">Обработка персональных данных</p></div></header>
+<div class="card" style="max-width:900px">
+<h3>1. Общие положения</h3>
+<p>Настоящая политика конфиденциальности подтверждает обязательства StudWorks (далее — Платформа) по защите и обработке персональных данных пользователей.</p>
+<p>1.1. Пользователь, регистрируясь на Платформе, даёт добровольное согласие на обработку своих персональных данных.</p>
+<p>1.2. Персональные данные обрабатываются для выполнения обязательств перед пользователем, улучшения качества сервиса и обеспечения безопасности.</p>
+
+<h3>2. Что мы собираем</h3>
+<p>2.1. При регистрации собираются:</p>
+<ul>
+<li>Логин и пароль</li>
+<li>Отображаемое имя</li>
+<li>Email (при необходимости)</li>
+</ul>
+<p>2.2. При использовании сервиса собираются:</p>
+<ul>
+<li>Информация о заказах и ставках</li>
+<li>Файлы и документы</li>
+<li>История активности</li>
+<li>IP-адрес и техническая информация</li>
+</ul>
+
+<h3>3. Как мы используем данные</h3>
+<p>3.1. Персональные данные используются для:</p>
+<ul>
+<li>Предоставления доступа к сервису</li>
+<li>Обработки заказов и выплат</li>
+<li>Коммуникации с пользователями</li>
+<li>Безопасности и предотвращения мошенничества</li>
+<li>Улучшения сервиса</li>
+</ul>
+
+<h3>4. Передача данных третьим лицам</h3>
+<p>4.1. Мы не продаем и не передаём персональные данные третьим лицам без согласия пользователя, за исключением случаев:</p>
+<ul>
+<li>Требования законодательства</li>
+<li>Работа платёжных систем (ЮKassa)</li>
+<li>Технические партнёры (хостинг, аналитика)</li>
+</ul>
+
+<h3>5. Безопасность</h3>
+<p>5.1. Мы применяем меры защиты:</p>
+<ul>
+<li>Шифрование данных при передаче (HTTPS)</li>
+<li>Хэширование паролей</li>
+<li>Контроль доступа</li>
+<li>Регулярные аудиты безопасности</li>
+</ul>
+
+<h3>6. Права пользователей</h3>
+<p>6.1. Вы имеете право:</p>
+<ul>
+<li>На доступ к персональным данным</li>
+<li>На исправление или удаление данных</li>
+<li>На ограничение обработки</li>
+<li>На перенос данных</li>
+<li>На отзыв согласия</li>
+</ul>
+<p>Для реализации прав свяжитесь с нами через форму обратной связи.</p>
+
+<h3>7. Сроки хранения</h3>
+<p>7.1. Персональные данные хранятся до удаления аккаунта или отзыва согласия, за исключением случаев, требуемых законом.</p>
+
+<h3>8. Изменения в политике</h3>
+<p>8.1. Мы можем обновлять эту политику. Новая версия публикуется на этой странице.</p>
+
+<div class="card-head" style="margin-top:32px">
+<h2>Контакты</h2>
+</div>
+<p>По вопросам политики конфиденциальности обращайтесь на <a href="mailto:support@studworks.ru">support@studworks.ru</a></p>
+</div>
+{% endblock %}
+""")
+
 @app.route("/sitemap.xml")
 def sitemap_xml():
     """Генерация sitemap.xml для SEO."""
@@ -2095,16 +2177,17 @@ def register():
         return render_template("auth.html", mode="register", ref="")
     
     ref = request.values.get("ref", "").strip().upper()
+    is_register = request.path == "/register"
     if request.method == "POST":
         login_ = request.form.get("login", "").strip()
         name = request.form.get("name", "").strip()
         pw = request.form.get("password", "")
-        consent = request.form.get("consent", "").strip() if mode == "register" else "1"
+        consent = request.form.get("consent", "").strip() if is_register else "1"
         
         # Принудительная регистрация только как customer
         role = "customer" 
         
-        if mode == "register" and not consent:
+        if is_register and not consent:
             flash("Необходимо согласие на обработку персональных данных.", "error")
         elif len(login_) < 3 or len(pw) < 6 or not name:
             flash("Логин ≥ 3 символов, пароль ≥ 6, укажите имя.", "error")
