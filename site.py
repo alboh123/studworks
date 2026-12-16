@@ -283,7 +283,7 @@ def init_db():
         order_id INTEGER NOT NULL REFERENCES orders(id),
         executor_id INTEGER NOT NULL REFERENCES users(id),
         price REAL NOT NULL, days INTEGER NOT NULL, comment TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL);
+        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, payment_id TEXT);
     CREATE TABLE IF NOT EXISTS files(
         id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id),
         user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
@@ -1164,6 +1164,49 @@ def get_order(oid):
         abort(404)
     return o
 
+def check_and_update_payment_status(oid):
+    """Проверить статус платежа в ЮKassa и обновить ставку если оплачено."""
+    if not YOOKASSA_AVAILABLE:
+        return False
+    
+    # Найти ставку со статусом payment_pending для этого заказа
+    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending' LIMIT 1", (oid,), one=True)
+    if not b:
+        return False
+    
+    payment_id = b["payment_id"] if "payment_id" in b.keys() else None
+    if not payment_id:
+        app.logger.warning(f"No payment_id for bid {b['id']}")
+        return False
+    
+    try:
+        payment = Payment.find_one(payment_id)
+        app.logger.info(f"Payment status check: payment_id={payment_id}, status={payment.status}")
+        
+        if payment.status == "succeeded":
+            # Обновить ставку на accepted
+            conn = db()
+            try:
+                conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
+                conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered','payment_pending','payment_countered')", (oid, b["id"]))
+                conn.commit()
+                app.logger.info(f"Payment confirmed: bid {b['id']} accepted, order {oid}")
+                log_event(oid, None, f"Оплата подтверждена: {b['price']:.2f} ₽", "bidding", "assigned")
+                notify(b["executor_id"], f"Ставка принята по #{oid}", order_link(oid), "bid")
+                return True
+            finally:
+                conn.close()
+        elif payment.status == "canceled":
+            # Платеж отменен
+            ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
+            ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
+            app.logger.info(f"Payment canceled for bid {b['id']}")
+            return False
+    except Exception as e:
+        app.logger.error(f"Error checking payment status: {e}")
+    
+    return False
+
 def can_view(o, u):
     if not u:
         return False
@@ -1573,6 +1616,10 @@ def healthz():
 # ============================== YOOKASSA WEBHOOK =============================
 @app.route("/webhook/yookassa", methods=["POST"])
 def yookassa_webhook():
+    # Логируем входящий запрос для отладки
+    app.logger.info(f"YooKassa webhook received: headers={dict(request.headers)}")
+    app.logger.info(f"YooKassa webhook body: {request.get_data(as_text=True)[:500]}")
+    
     # === HMAC Signature Verification ===
     signature = request.headers.get("Content-Signature", "")
     if not signature:
@@ -1608,6 +1655,7 @@ def yookassa_webhook():
         app.logger.info(f"YooKassa webhook: type={event_type}, payment_id={payment_id}, status={status}")
         
         if event_type == "notification" and status in ("succeeded", "waiting_for_capture", "canceled"):
+            app.logger.info(f"YooKassa webhook: processing notification with status={status}")
             metadata = payment_data.get("metadata", {})
                             # print(f"DEBUG: YooKassa webhook metadata: {metadata}")
                             # print(f"DEBUG: metadata.get('type'): {metadata.get('type')}")
@@ -1615,6 +1663,8 @@ def yookassa_webhook():
             amount_value = payment_data.get("amount", {}).get("value")
             bid_id = metadata.get("bid_id")
             order_id = metadata.get("order_id")
+            
+            app.logger.info(f"YooKassa webhook: metadata={metadata}, bid_id={bid_id}, order_id={order_id}, user_id={user_id}")
             
             if user_id and amount_value:
                 user_id = int(user_id)
@@ -1655,7 +1705,6 @@ def yookassa_webhook():
                                 notify(o["customer_id"], f"Платеж отменен по заказу #{order_id}", order_link(order_id), "money")
                         else:
                             app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
-                            conn.close()
                 
                 # Пополнение баланса
                 existing = q("SELECT id FROM transactions WHERE note LIKE ? AND kind='topup'",
@@ -2458,35 +2507,11 @@ def order_detail(oid):
     if not can_view(o, g.user):
         abort(403)
     
-    # Проверить, не изменился ли статус платежа
-    bid_id = o["payment_bid_id"]
-    if bid_id:
-        # Найти ставку для этого заказа с payment_pending статусом
-        b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='payment_pending'", (bid_id, oid), one=True)
-        if b:
-            app.logger.info(f"order_detail: Found payment_pending bid={b['id']}, checking payment status")
-            # Для проверки статуса платежа используем payment.id из базы, если он сохранен
-            # Или ищем платеж ЮKassa по bid_id в metadata
-            payment_id = b["payment_id"] if "payment_id" in b.keys() else None
-            # Пока не сохраняем payment_id в bids, ищем платеж по metadata
-            try:
-                # Найти платежи по metadata
-                # payment_id = None  # ЮKassa не позволяет найти платеж по metadata
-                # Поэтому проверяем статус платежа по bid_id в webhook
-                app.logger.info(f"order_detail: Payment check completed for bid={b['id']}")
-            except Exception as e:
-                app.logger.error(f"Error checking payment status: {e}")
-        else:
-            app.logger.info(f"order_detail: No payment_pending bid found for bid_id={bid_id}")
+    # Проверить статус платежа если есть payment_pending ставка
+    check_and_update_payment_status(oid)
     
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
-    
-    # Если есть payment_pending ставка и пользователь - заказчик, проверить статус
-    if g.user["role"] == "customer":
-        payment_pending_bids = [bid for bid in bids if bid["status"] == "payment_pending"]
-        for bp in payment_pending_bids:
-            app.logger.info(f"order_detail: Found payment_pending bid={bp['id']} with status={bp['status']}")
     
     files = q("""SELECT f.*, u.name AS uploader FROM files f JOIN users u ON u.id=f.user_id
                  WHERE f.order_id=? ORDER BY f.id""", (oid,))
@@ -2814,6 +2839,7 @@ def accept_bid(oid, bid_id):
             "metadata": {
                 "bid_id": str(bid_id),
                 "order_id": str(oid),
+                "user_id": str(g.user["id"]),
                 "type": "bid_payment"
             },
             "confirmation": {
@@ -2831,10 +2857,13 @@ def accept_bid(oid, bid_id):
         conn = db()
         try:
             conn.execute("UPDATE bids SET payment_id=?, status='payment_pending' WHERE id=?", (payment.id, bid_id))
+            # Обновить другие ставки на rejected, чтобы убрать кнопку "Принять"
+            conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered','payment_pending','payment_countered')", (oid, bid_id))
             conn.execute("UPDATE orders SET payment_bid_id=?, state='assigned', executor_id=?, price=?, "
                          "promised_date=?, assigned_at=?, updated_at=? WHERE id=?",
                          (bid_id, b["executor_id"], b["price"], promised, now_str(), now_str(), oid))
             conn.commit()
+            app.logger.info(f"Updated bids: bid={bid_id} to payment_pending, others to rejected; order={oid} to assigned")
         except Exception as db_err:
             app.logger.error(f"Database error saving payment: {db_err}")
             # Платёж уже создан, но не привязан — это не критично
