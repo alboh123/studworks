@@ -6772,5 +6772,5 @@ if __name__ == "__main__":
     print(f"Webhook URL: http://127.0.0.1:5000/webhook/yookassa")
     print("Разделы: /overview · /board · /admin/tools · /api/v1/me · Поиск: Ctrl/Cmd+K")
     print("=" * 76)
-    port = int(os.environ.get("PORT", 5000)) # Render сам задает порт через переменную PORT
+    port = int(os.environ.get("PORT", 5000)) 
     app.run(host="0.0.0.0", port=port, debug=False)
