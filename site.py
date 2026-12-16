@@ -2471,7 +2471,7 @@ def order_detail(oid):
         if b:
             # Для проверки статуса платежа используем payment.id из базы, если он сохранен
             # Или ищем платеж ЮKassa по bid_id в metadata
-            payment_id = b.get("payment_id")  # Если мы сохраним payment_id в bids
+            payment_id = b["payment_id"] if "payment_id" in b.keys() else None  # Если мы сохраним payment_id в bids
             # Пока не сохраняем payment_id в bids, ищем платеж по metadata
             try:
                 # Найти платежи по metadata
