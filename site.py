@@ -1607,7 +1607,7 @@ def yookassa_webhook():
         status = payment_data.get("status")
         app.logger.info(f"YooKassa webhook: type={event_type}, payment_id={payment_id}, status={status}")
         
-        if event_type == "notification" and status == "succeeded":
+        if event_type == "notification" and status in ("succeeded", "waiting_for_capture", "canceled"):
             metadata = payment_data.get("metadata", {})
                             # print(f"DEBUG: YooKassa webhook metadata: {metadata}")
                             # print(f"DEBUG: metadata.get('type'): {metadata.get('type')}")
@@ -1638,25 +1638,33 @@ def yookassa_webhook():
                         try:
                             # Проверить баланс
                             if o["customer_id"] == user_id:
-                                cur = conn.execute("UPDATE users SET balance=balance-?, held=held+? WHERE id=? AND balance>=?",
-                                                   (b["price"], b["price"], user_id, b["price"]))
-                                if cur.rowcount == 1:
-                                    # Принять ставку
-                                    promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
-                                    conn.execute("UPDATE orders SET state='assigned', executor_id=?, price=?, paid_amount=0, "
-                                                 "promised_date=?, assigned_at=?, updated_at=?, payment_bid_id=NULL WHERE id=? AND state='bidding'",
-                                                 (b["executor_id"], b["price"], promised, now_str(), now_str(), order_id))
-                                    conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND status IN ('pending','payment_pending','payment_countered')", (order_id,))
-                                    conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
-                                    app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}, status='accepted'")
-                                    conn.execute("INSERT INTO order_members(order_id,user_id,share_pct,role,status,created_at) "
-                                                 "VALUES(?,?,100,'lead','accepted',?)", (order_id, b["executor_id"], now_str()))
-                                    conn.execute("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
-                                                 (user_id, -b["price"], "hold", order_id, f"Оплата ставки #{bid_id}", now_str()))
-                                    conn.commit()
-                                    log_event(order_id, user_id, f"Ставка принята после оплаты: {b['price']:.2f} ₽", "bidding", "assigned")
-                                    notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
-                                    app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}")
+                                if status == "succeeded":
+                                    cur = conn.execute("UPDATE users SET balance=balance-?, held=held+? WHERE id=? AND balance>=?",
+                                                       (b["price"], b["price"], user_id, b["price"]))
+                                    if cur.rowcount == 1:
+                                        # Принять ставку
+                                        promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
+                                        conn.execute("UPDATE orders SET state='assigned', executor_id=?, price=?, paid_amount=0, "
+                                                     "promised_date=?, assigned_at=?, updated_at=?, payment_bid_id=NULL WHERE id=? AND state='bidding'",
+                                                     (b["executor_id"], b["price"], promised, now_str(), now_str(), order_id))
+                                        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND status IN ('pending','payment_pending','payment_countered')", (order_id,))
+                                        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
+                                        app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}, status='accepted'")
+                                        conn.execute("INSERT INTO order_members(order_id,user_id,share_pct,role,status,created_at) "
+                                                     "VALUES(?,?,100,'lead','accepted',?)", (order_id, b["executor_id"], now_str()))
+                                        conn.execute("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
+                                                     (user_id, -b["price"], "hold", order_id, f"Оплата ставки #{bid_id}", now_str()))
+                                        conn.commit()
+                                        log_event(order_id, user_id, f"Ставка принята после оплаты: {b['price']:.2f} ₽", "bidding", "assigned")
+                                        notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
+                                        app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}")
+                                elif status == "waiting_for_capture":
+                                    app.logger.info(f"Payment waiting_for_capture, waiting for succeeded")
+                                elif status == "canceled":
+                                    app.logger.info(f"Payment canceled, marking bid as rejected")
+                                    ex("UPDATE bids SET status='rejected' WHERE id=?", (bid_id,))
+                                    ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (order_id,))
+                                    notify(o["customer_id"], f"Платеж отменен по заказу #{order_id}", order_link(order_id), "money")
                             else:
                                 app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
                         finally:
@@ -2491,7 +2499,7 @@ def order_detail(oid):
     if g.user["role"] == "customer":
         payment_pending_bids = [bid for bid in bids if bid["status"] == "payment_pending"]
         for bp in payment_pending_bids:
-            app.logger.info(f"order_detail: Found payment_pending bid={bp['id']} in bids list")
+            app.logger.info(f"order_detail: Found payment_pending bid={bp['id']} with status={bp['status']}")
     
     files = q("""SELECT f.*, u.name AS uploader FROM files f JOIN users u ON u.id=f.user_id
                  WHERE f.order_id=? ORDER BY f.id""", (oid,))
