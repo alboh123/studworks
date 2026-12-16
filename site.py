@@ -2821,7 +2821,7 @@ def accept_bid(oid, bid_id):
                 "return_url": url_for("order_detail", oid=oid, _external=True)
             },
             "payer": {
-                "email": g.user["email"] if isinstance(g.user, dict) else g.user.email
+                "email": (g.user["email"] if "email" in g.user.keys() else g.user["name"].replace(" ", "_") + "@studworks.local")
             }
         }, idempotency_key=str(uuid.uuid4()))
         
