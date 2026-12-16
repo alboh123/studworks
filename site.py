@@ -2469,21 +2469,39 @@ def order_detail(oid):
         # Проверить статус платежа в ЮKassa
         try:
             payment = Payment.find_one(payment_id)
-            if payment.status == "succeeded":
-                # Найти ставку для этого заказа с payment_pending статусом
-                b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
-                if b:
-                    # Обновить статус локально
-                    conn = db()
-                    try:
-                        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
-                        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status='payment_pending'", (oid, b["id"]))
-                        conn.commit()
-                        app.logger.info(f"Bid {b['id']} status updated to accepted (from payment check)")
-                    finally:
-                        conn.close()
+            if payment:
+                app.logger.info(f"Payment status check for order={oid}, payment_id={payment_id}, status={payment.status}")
+                
+                # Если оплата прошла успешно
+                if payment.status == "succeeded":
+                    # Найти ставку для этого заказа с payment_pending статусом
+                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
+                    if b:
+                        # Обновить статус локально
+                        conn = db()
+                        try:
+                            conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
+                            conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status='payment_pending'", (oid, b["id"]))
+                            conn.commit()
+                            app.logger.info(f"Bid {b['id']} status updated to accepted (from payment check)")
+                        finally:
+                            conn.close()
+                # Если платеж еще в ожидании, но срок истек - отменить
+                elif payment.status == "canceled" and payment.status_details and payment.status_details.reason == "expired":
+                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
+                    if b:
+                        ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
+                        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
+                        app.logger.info(f"Payment expired, bid {b['id']} marked as rejected")
+                # Если платеж отменен пользователем
+                elif payment.status == "canceled":
+                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
+                    if b:
+                        ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
+                        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
+                        app.logger.info(f"Payment canceled, bid {b['id']} marked as rejected")
         except Exception as e:
-            app.logger.error(f"Error checking payment status: {e}")
+            app.logger.error(f"Error checking payment status: {e}", exc_info=True)
     
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
@@ -2832,16 +2850,27 @@ def accept_bid(oid, bid_id):
             "description": f"Оплата за заказ #{oid} (принятие ставки)"
         })
         
+        # Проверить, что платеж успешно создан и есть URL для подтверждения
+        if not payment or not payment.confirmation or not payment.confirmation.confirmation_url:
+            app.logger.error(f"YooKassa payment created but missing confirmation URL: payment={payment}, confirmation={payment.confirmation if payment else None}")
+            ex("UPDATE bids SET status='pending' WHERE id=? AND status='payment_pending'", (bid_id,))
+            flash("Ошибка создания платежа. Не получен URL для оплаты. Попробуйте позже.", "error")
+            return back(oid)
+        
         # Сохранить информацию о ставке в базе как "ожидающую оплаты"
         ex("UPDATE bids SET status='payment_pending' WHERE id=?", (bid_id,))
         ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (payment.id, oid))
+        
+        app.logger.info(f"YooKassa payment created for bid={bid_id}, order={oid}, payment_id={payment.id}, url={payment.confirmation.confirmation_url}")
         
         # Перенаправить на ЮKassa для оплаты
         return redirect(payment.confirmation.confirmation_url)
         
     except Exception as e:
-        app.logger.error(f"YooKassa payment error: {e}")
-        flash("Ошибка создания платежа. Попробуйте позже.", "error")
+        app.logger.error(f"YooKassa payment error: {e}", exc_info=True)
+        # Сбросить статус ставки в случае ошибки
+        ex("UPDATE bids SET status='pending' WHERE id=? AND status='payment_pending'", (bid_id,))
+        flash(f"Ошибка создания платежа: {str(e)}. Попробуйте позже.", "error")
         return back(oid)
 
 @app.route("/order/<int:oid>/cancel", methods=["POST"])
@@ -2856,6 +2885,41 @@ def cancel_order(oid):
     refund_bidding(o, g.user["id"], "Отмена заказчиком.")
     flash("Заявка отменена.", "success")
     return back(oid)
+
+@app.route("/order/<int:oid>/pay/<int:bid_id>", methods=["POST"])
+@role_required("customer")
+def pay_bid(oid, bid_id):
+    """Повторный редирект на ЮKassa для оплаты ставки."""
+    o = get_order(oid)
+    if o["customer_id"] != g.user["id"] or o["state"] != "bidding":
+        abort(403)
+    
+    b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='payment_pending'", (bid_id, oid), one=True)
+    if not b:
+        flash("Ставка не найдена или уже оплачена.", "error")
+        return back(oid)
+    
+    payment_id = o["payment_bid_id"]
+    if not payment_id:
+        flash("Платеж не найден. Попробуйте принять ставку заново.", "error")
+        return back(oid)
+    
+    # Проверить статус платежа в ЮKassa
+    try:
+        payment = Payment.find_one(payment_id)
+        if payment and payment.confirmation and payment.confirmation.confirmation_url:
+            # Обновить payment_bid_id на случай если он изменился
+            ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (payment.id, oid))
+            app.logger.info(f"Payment redirect for bid={bid_id}, order={oid}, payment_id={payment.id}")
+            return redirect(payment.confirmation.confirmation_url)
+        else:
+            app.logger.error(f"Payment {payment_id} missing confirmation URL: payment={payment}")
+            flash("Ошибка платежа. Не получен URL для оплаты. Попробуйте принять ставку заново.", "error")
+            return back(oid)
+    except Exception as e:
+        app.logger.error(f"Error checking payment {payment_id}: {e}", exc_info=True)
+        flash(f"Ошибка проверки платежа: {str(e)}.", "error")
+        return back(oid)
 
 @app.route("/order/<int:oid>/start", methods=["POST"])
 @login_required
@@ -5301,7 +5365,11 @@ T["order.html"] = """
 <input type="number" name="price" min="1" step="0.01" placeholder="Ваша цена, ₽" required>
 <input type="number" name="days" min="1" placeholder="Срок, дней" required>
 <button class="btn btn-sm btn-ghost">Отправить оффер</button></form></details>{% elif is_customer and o.state == 'bidding' and b.status == 'payment_pending' %}
-<div class="alert alert-info" style="margin:0 10px 0 0"><span>⏳</span><div>Ожидание оплаты...</div></div>{% endif %}
+<div class="alert alert-info" style="margin:0 10px 0 0"><span>⏳</span><div>
+Ожидание оплаты...
+<form method="post" action="{{ url_for('pay_bid', oid=o.id, bid_id=b.id) }}" style="display:inline-block;margin-top:8px">{{ csrf() }}
+<button class="btn btn-sm btn-primary">Перейти к оплате</button></form>
+</div></div>{% endif %}
 {% if u.id == b.executor_id and b.status == 'countered' and o.state == 'bidding' %}
 <form method="post" action="{{ url_for('bid_counter_respond', bid_id=b.id) }}" style="display:flex;gap:7px">{{ csrf() }}
 <button class="btn btn-sm btn-ok" name="decision" value="accept">Принять</button>
