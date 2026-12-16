@@ -5199,7 +5199,7 @@ autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}
 {% if mode == 'register' %}
 <div class="field checkline" style="margin:16px 0 20px">
 <input type="checkbox" name="consent" id="consent" required>
-<label for="consent">Я согласен на обработку персональных данных в соответствии с <a href="/privacy" target="_blank">Политикой конфиденциальности</a></label>
+<label for="consent">Я согласен на обработку персональных данных в соответствии с <a href="{{ url_for('privacy') }}" target="_blank">Политикой конфиденциальности</a></label>
 </div>
 {% endif %}
 <button class="btn btn-primary btn-block">{{ 'Создать аккаунт' if mode == 'register' else 'Войти' }}</button>
