@@ -2462,6 +2462,29 @@ def order_detail(oid):
     o = get_order(oid)
     if not can_view(o, g.user):
         abort(403)
+    
+    # Проверить, не изменился ли статус платежа
+    payment_id = o["payment_bid_id"]
+    if payment_id:
+        # Проверить статус платежа в ЮKassa
+        try:
+            payment = Payment.find_one(payment_id)
+            if payment.status == "succeeded":
+                # Найти ставку для этого заказа с payment_pending статусом
+                b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
+                if b:
+                    # Обновить статус локально
+                    conn = db()
+                    try:
+                        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
+                        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status='payment_pending'", (oid, b["id"]))
+                        conn.commit()
+                        app.logger.info(f"Bid {b['id']} status updated to accepted (from payment check)")
+                    finally:
+                        conn.close()
+        except Exception as e:
+            app.logger.error(f"Error checking payment status: {e}")
+    
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
     files = q("""SELECT f.*, u.name AS uploader FROM files f JOIN users u ON u.id=f.user_id
@@ -2811,7 +2834,7 @@ def accept_bid(oid, bid_id):
         
         # Сохранить информацию о ставке в базе как "ожидающую оплаты"
         ex("UPDATE bids SET status='payment_pending' WHERE id=?", (bid_id,))
-        ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
+        ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (payment.id, oid))
         
         # Перенаправить на ЮKassa для оплаты
         return redirect(payment.confirmation.confirmation_url)
