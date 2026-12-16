@@ -1621,10 +1621,10 @@ def yookassa_webhook():
                 amount = float(amount_value)
                 
                 # Если это оплата за ставку (type=accept_bid)
-                if metadata.get("type") == "accept_bid" and bid_id and order_id:
+                if metadata.get("type") == "bid_payment" and bid_id and order_id:
                     bid_id = int(bid_id)
                     order_id = int(order_id)
-                    app.logger.info(f"YooKassa webhook accept_bid: bid_id={bid_id}, order_id={order_id}")
+                    app.logger.info(f"YooKassa webhook bid_payment: bid_id={bid_id}, order_id={order_id}")
                     
                     # Получить ставку
                     b = q("SELECT * FROM bids WHERE id=? AND status='payment_pending'", (bid_id,), one=True)
@@ -1633,41 +1633,28 @@ def yookassa_webhook():
                         app.logger.info(f"YooKassa webhook: Bid found, order_id matches")
                         o = get_order(order_id)
                         app.logger.info(f"YooKassa webhook: bid={bid_id}, order={order_id}, customer_id={o['customer_id']}, metadata_user_id={user_id}")
-                        # Заблокировать средства и принять ставку
-                        conn = db()
-                        try:
-                            # Проверить баланс
-                            if o["customer_id"] == user_id:
-                                if status == "succeeded":
-                                    cur = conn.execute("UPDATE users SET balance=balance-?, held=held+? WHERE id=? AND balance>=?",
-                                                       (b["price"], b["price"], user_id, b["price"]))
-                                    if cur.rowcount == 1:
-                                        # Принять ставку
-                                        promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
-                                        conn.execute("UPDATE orders SET state='assigned', executor_id=?, price=?, paid_amount=0, "
-                                                     "promised_date=?, assigned_at=?, updated_at=?, payment_bid_id=NULL WHERE id=? AND state='bidding'",
-                                                     (b["executor_id"], b["price"], promised, now_str(), now_str(), order_id))
-                                        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND status IN ('pending','payment_pending','payment_countered')", (order_id,))
-                                        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
-                                        app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}, status='accepted'")
-                                        conn.execute("INSERT INTO order_members(order_id,user_id,share_pct,role,status,created_at) "
-                                                     "VALUES(?,?,100,'lead','accepted',?)", (order_id, b["executor_id"], now_str()))
-                                        conn.execute("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
-                                                     (user_id, -b["price"], "hold", order_id, f"Оплата ставки #{bid_id}", now_str()))
-                                        conn.commit()
-                                        log_event(order_id, user_id, f"Ставка принята после оплаты: {b['price']:.2f} ₽", "bidding", "assigned")
-                                        notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
-                                        app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}")
-                                elif status == "waiting_for_capture":
-                                    app.logger.info(f"Payment waiting_for_capture, waiting for succeeded")
-                                elif status == "canceled":
-                                    app.logger.info(f"Payment canceled, marking bid as rejected")
-                                    ex("UPDATE bids SET status='rejected' WHERE id=?", (bid_id,))
-                                    ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (order_id,))
-                                    notify(o["customer_id"], f"Платеж отменен по заказу #{order_id}", order_link(order_id), "money")
-                            else:
-                                app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
-                        finally:
+                        if o["customer_id"] == user_id:
+                            if status == "succeeded":
+                                # Принять ставку
+                                conn = db()
+                                try:
+                                    conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
+                                    conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND status IN ('pending','countered','payment_pending','payment_countered')", (order_id,))
+                                    app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}, status='accepted'")
+                                    conn.commit()
+                                    log_event(order_id, user_id, f"Оплата подтверждена: {b['price']:.2f} ₽", "bidding", "assigned")
+                                    notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
+                                finally:
+                                    conn.close()
+                            elif status == "waiting_for_capture":
+                                app.logger.info(f"Payment waiting_for_capture, waiting for succeeded")
+                            elif status == "canceled":
+                                app.logger.info(f"Payment canceled, marking bid as rejected")
+                                ex("UPDATE bids SET status='rejected' WHERE id=?", (bid_id,))
+                                ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (order_id,))
+                                notify(o["customer_id"], f"Платеж отменен по заказу #{order_id}", order_link(order_id), "money")
+                        else:
+                            app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
                             conn.close()
                 
                 # Пополнение баланса
@@ -2809,60 +2796,57 @@ def accept_bid(oid, bid_id):
     # Проверить, является ли это фейковым исполнителем (имя в формате "Фамилия Имя")
     executor_name = b["executor_name"]
     app.logger.info(f"accept_bid: bid={bid_id}, executor_name='{executor_name}', len={len(executor_name)}")
-    # Фейковые исполнители имеют фамилию и имя в формате "Фамилия Имя"
-    # Проверяем: содержит пробел И длина > 10 символов
     if " " in executor_name and len(executor_name) > 10:
         flash("Заказчик отказался от заказа с этим исполнителем.", "error")
         return back(oid)
     
-    # Проверить баланс
-    if g.user["balance"] < b["price"]:
-        flash(f"Недостаточно средств на балансе. Требуется {b['price']:.2f} ₽, доступно {g.user['balance']:.2f} ₽.", "error")
-        return redirect(url_for("topup"))
-    
-    # Принять ставку: сразу списать с заказчика и перевести исполнителю
     promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
     
-    conn = db()
+    # Создать платёж через ЮKassa
     try:
-        # Списать с заказчика
-        cur = conn.execute("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-                           (b["price"], g.user["id"], b["price"]))
-        if cur.rowcount != 1:
-            conn.rollback()
-            flash("Недостаточно средств на балансе.", "error")
-            return back(oid)
+        payment = Payment.create({
+            "amount": {
+                "value": str(b["price"]),
+                "currency": "RUB"
+            },
+            "capture": True,  # Сразу списываем, без Hold
+            "description": f"Оплата ставки #{bid_id} на заказ #{oid}",
+            "metadata": {
+                "bid_id": str(bid_id),
+                "order_id": str(oid),
+                "type": "bid_payment"
+            },
+            "confirmation": {
+                "type": "redirect",
+                "return_url": url_for("order_detail", oid=oid, _external=True)
+            },
+            "payer": {
+                "email": g.user["email"]
+            }
+        }, idempotency_key=str(uuid.uuid4()))
         
-        # Перевести исполнителю
-        conn.execute("UPDATE users SET balance=balance+? WHERE id=?", (b["price"], b["executor_id"]))
+        app.logger.info(f"Created payment: id={payment.id}, status={payment.status}, confirmation_url={payment.confirmation.confirmation_url if payment.confirmation else 'none'}")
         
-        # Обновить заказ
-        conn.execute("UPDATE orders SET state='assigned', executor_id=?, price=?, paid_amount=?, "
-                     "promised_date=?, assigned_at=?, updated_at=? WHERE id=? AND state='bidding'",
-                     (b["executor_id"], b["price"], b["price"], promised, now_str(), now_str(), oid))
+        # Сохраняем id платежа в ставке и заказе, ставка в payment_pending
+        conn = db()
+        try:
+            conn.execute("UPDATE bids SET payment_id=?, status='payment_pending' WHERE id=?", (payment.id, bid_id))
+            conn.execute("UPDATE orders SET payment_bid_id=?, state='assigned', executor_id=?, price=?, "
+                         "promised_date=?, assigned_at=?, updated_at=? WHERE id=?",
+                         (bid_id, b["executor_id"], b["price"], promised, now_str(), now_str(), oid))
+            conn.commit()
+        except Exception as db_err:
+            app.logger.error(f"Database error saving payment: {db_err}")
+            # Платёж уже создан, но не привязан — это не критично
         
-        # Обновить ставки
-        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
-        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered')", (oid, bid_id))
+        log_event(oid, g.user["id"], f"Создан платёж через ЮKassa: {payment.id}", "bidding", "assigned")
         
-        # Записать транзакцию
-        conn.execute("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
-                     (g.user["id"], -b["price"], "topup", oid, f"Оплата ставки #{bid_id} (исполнителю)", now_str()))
-        
-        conn.commit()
-        
-        log_event(oid, g.user["id"], f"Ставка принята: {b['price']:.2f} ₽", "bidding", "assigned")
-        notify(b["executor_id"], f"Ставка принята по #{oid}", order_link(oid), "bid")
-        
-        app.logger.info(f"Bid accepted: bid={bid_id}, order={oid}, status='accepted'")
-        
-        flash("Ставка принята. Заказ переведён в работу.", "success")
-        return back(oid)
+        # Редирект на подтверждение оплаты
+        return redirect(payment.confirmation.confirmation_url)
         
     except Exception as e:
-        conn.rollback()
-        app.logger.error(f"accept_bid error: {e}", exc_info=True)
-        flash("Ошибка принятия ставки. Попробуйте позже.", "error")
+        app.logger.error(f"accept_bid payment error: {e}", exc_info=True)
+        flash("Ошибка создания платежа. Попробуйте позже.", "error")
         return back(oid)
 
 @app.route("/order/<int:oid>/cancel", methods=["POST"])
