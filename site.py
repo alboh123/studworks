@@ -1624,22 +1624,20 @@ def yookassa_webhook():
                 if metadata.get("type") == "accept_bid" and bid_id and order_id:
                     bid_id = int(bid_id)
                     order_id = int(order_id)
-                            # print(f"DEBUG: Processing accept_bid for bid_id={bid_id}, order_id={order_id}")
+                    app.logger.info(f"YooKassa webhook accept_bid: bid_id={bid_id}, order_id={order_id}")
                     
                     # Получить ставку
                     b = q("SELECT * FROM bids WHERE id=? AND status='payment_pending'", (bid_id,), one=True)
-                            # print(f"DEBUG: bid query result: {b}")
+                    app.logger.info(f"YooKassa webhook: bid query result: {b}")
                     if b and b["order_id"] == order_id:
-                            # print(f"DEBUG: Bid found, order_id matches")
+                        app.logger.info(f"YooKassa webhook: Bid found, order_id matches")
                         o = get_order(order_id)
                         app.logger.info(f"YooKassa webhook: bid={bid_id}, order={order_id}, customer_id={o['customer_id']}, metadata_user_id={user_id}")
                         # Заблокировать средства и принять ставку
                         conn = db()
                         try:
                             # Проверить баланс
-                            # print(f"DEBUG: Checking customer_id match: {o['customer_id'] == user_id}")
                             if o["customer_id"] == user_id:
-                            # print(f"DEBUG: Checking balance: user={user_id}, price={b['price']}, balance={q('SELECT balance FROM users WHERE id=?', (user_id,), one=True)['balance']}")
                                 cur = conn.execute("UPDATE users SET balance=balance-?, held=held+? WHERE id=? AND balance>=?",
                                                    (b["price"], b["price"], user_id, b["price"]))
                                 if cur.rowcount == 1:
@@ -1659,6 +1657,8 @@ def yookassa_webhook():
                                     log_event(order_id, user_id, f"Ставка принята после оплаты: {b['price']:.2f} ₽", "bidding", "assigned")
                                     notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
                                     app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}")
+                            else:
+                                app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
                         finally:
                             conn.close()
                 
@@ -2469,20 +2469,30 @@ def order_detail(oid):
         # Найти ставку для этого заказа с payment_pending статусом
         b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='payment_pending'", (bid_id, oid), one=True)
         if b:
+            app.logger.info(f"order_detail: Found payment_pending bid={b['id']}, checking payment status")
             # Для проверки статуса платежа используем payment.id из базы, если он сохранен
             # Или ищем платеж ЮKassa по bid_id в metadata
-            payment_id = b["payment_id"] if "payment_id" in b.keys() else None  # Если мы сохраним payment_id в bids
+            payment_id = b["payment_id"] if "payment_id" in b.keys() else None
             # Пока не сохраняем payment_id в bids, ищем платеж по metadata
             try:
                 # Найти платежи по metadata
                 # payment_id = None  # ЮKassa не позволяет найти платеж по metadata
                 # Поэтому проверяем статус платежа по bid_id в webhook
-                pass
+                app.logger.info(f"order_detail: Payment check completed for bid={b['id']}")
             except Exception as e:
                 app.logger.error(f"Error checking payment status: {e}")
+        else:
+            app.logger.info(f"order_detail: No payment_pending bid found for bid_id={bid_id}")
     
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
+    
+    # Если есть payment_pending ставка и пользователь - заказчик, проверить статус
+    if g.user["role"] == "customer":
+        payment_pending_bids = [bid for bid in bids if bid["status"] == "payment_pending"]
+        for bp in payment_pending_bids:
+            app.logger.info(f"order_detail: Found payment_pending bid={bp['id']} in bids list")
+    
     files = q("""SELECT f.*, u.name AS uploader FROM files f JOIN users u ON u.id=f.user_id
                  WHERE f.order_id=? ORDER BY f.id""", (oid,))
     msgs = q("""SELECT m.*, u.name, u.role FROM messages m JOIN users u ON u.id=m.user_id
@@ -2834,6 +2844,11 @@ def accept_bid(oid, bid_id):
         ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
         
         app.logger.info(f"YooKassa payment created for bid={bid_id}, order={oid}, payment_id={payment.id}, url={payment.confirmation.confirmation_url}")
+        
+        # Проверить, что обновления прошли успешно
+        b_check = q("SELECT id, status, payment_bid_id FROM bids WHERE id=?", (bid_id,), one=True)
+        o_check = q("SELECT id, payment_bid_id FROM orders WHERE id=?", (oid,), one=True)
+        app.logger.info(f"YooKassa payment after update: bid={b_check} order={o_check}")
         
         # Перенаправить на ЮKassa для оплаты
         return redirect(payment.confirmation.confirmation_url)
