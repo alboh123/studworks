@@ -99,6 +99,7 @@ BID_STATUS = {
     "countered": "Встречное",
     "payment_pending": "Ожидание оплаты"
 }
+
 TRANSITIONS = {
     "bidding": {"assigned", "cancelled"}, "assigned": {"in_progress"},
     "in_progress": {"executor_review"},
@@ -1631,8 +1632,7 @@ def yookassa_webhook():
                     if b and b["order_id"] == order_id:
                             # print(f"DEBUG: Bid found, order_id matches")
                         o = get_order(order_id)
-                            # print(f"DEBUG: order customer_id={o['customer_id']}, user_id={user_id}")
-                        
+                        app.logger.info(f"YooKassa webhook: bid={bid_id}, order={order_id}, customer_id={o['customer_id']}, metadata_user_id={user_id}")
                         # Заблокировать средства и принять ставку
                         conn = db()
                         try:
@@ -6749,4 +6749,5 @@ if __name__ == "__main__":
     print(f"Webhook URL: http://127.0.0.1:5000/webhook/yookassa")
     print("Разделы: /overview · /board · /admin/tools · /api/v1/me · Поиск: Ctrl/Cmd+K")
     print("=" * 76)
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000)) # Render сам задает порт через переменную PORT
+    app.run(host="0.0.0.0", port=port, debug=False)
