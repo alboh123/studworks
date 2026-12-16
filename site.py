@@ -2846,7 +2846,7 @@ def accept_bid(oid, bid_id):
         app.logger.info(f"YooKassa payment created for bid={bid_id}, order={oid}, payment_id={payment.id}, url={payment.confirmation.confirmation_url}")
         
         # Проверить, что обновления прошли успешно
-        b_check = q("SELECT id, status, payment_bid_id FROM bids WHERE id=?", (bid_id,), one=True)
+        b_check = q("SELECT id, status FROM bids WHERE id=?", (bid_id,), one=True)
         o_check = q("SELECT id, payment_bid_id FROM orders WHERE id=?", (oid,), one=True)
         app.logger.info(f"YooKassa payment after update: bid={b_check} order={o_check}")
         
