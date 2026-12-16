@@ -2815,58 +2815,54 @@ def accept_bid(oid, bid_id):
         flash("Заказчик отказался от заказа с этим исполнителем.", "error")
         return back(oid)
     
-    # Сначала проверить баланс
+    # Проверить баланс
     if g.user["balance"] < b["price"]:
         flash(f"Недостаточно средств на балансе. Требуется {b['price']:.2f} ₽, доступно {g.user['balance']:.2f} ₽.", "error")
         return redirect(url_for("topup"))
     
-    # Попытаться создать платеж через ЮKassa
-    st = get_settings()
-    commission = round(b["price"] * st["commission"], 2)
-    to_pay = round(b["price"] + commission, 2)
+    # Принять ставку: сразу списать с заказчика и перевести исполнителю
+    promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
     
+    conn = db()
     try:
-        # Создать платеж с webhook для обработки результата
-        payment = Payment.create({
-            "amount": {
-                "value": f"{to_pay:.2f}",
-                "currency": "RUB"
-            },
-            "capture": True,
-            "confirmation": {
-                "type": "redirect",
-                "return_url": url_for("order_detail", oid=oid, _external=True)
-            },
-            "metadata": {
-                "order_id": str(oid),
-                "bid_id": str(bid_id),
-                "user_id": str(g.user["id"]),
-                "type": "accept_bid"
-            },
-            "description": f"Оплата за заказ #{oid} (принятие ставки)"
-        })
+        # Списать с заказчика
+        cur = conn.execute("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
+                           (b["price"], g.user["id"], b["price"]))
+        if cur.rowcount != 1:
+            conn.rollback()
+            flash("Недостаточно средств на балансе.", "error")
+            return back(oid)
         
-        # Сохранить информацию о платеже в заказе (payment_bid_id ссылается на bids.id, а не на payment.id)
-        ex("UPDATE bids SET status='payment_pending' WHERE id=?", (bid_id,))
-        # Сохраняем ID ставки (не ID платежа ЮKassa) в payment_bid_id
-        ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
+        # Перевести исполнителю
+        conn.execute("UPDATE users SET balance=balance+? WHERE id=?", (b["price"], b["executor_id"]))
         
-        app.logger.info(f"YooKassa payment created for bid={bid_id}, order={oid}, payment_id={payment.id}, url={payment.confirmation.confirmation_url}")
+        # Обновить заказ
+        conn.execute("UPDATE orders SET state='assigned', executor_id=?, price=?, paid_amount=?, "
+                     "promised_date=?, assigned_at=?, updated_at=? WHERE id=? AND state='bidding'",
+                     (b["executor_id"], b["price"], b["price"], promised, now_str(), now_str(), oid))
         
-        # Проверить, что обновления прошли успешно
-        b_check = q("SELECT id, status FROM bids WHERE id=?", (bid_id,), one=True)
-        o_check = q("SELECT id, payment_bid_id FROM orders WHERE id=?", (oid,), one=True)
-        app.logger.info(f"YooKassa payment after update: bid={b_check} order={o_check}")
+        # Обновить ставки
+        conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
+        conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered')", (oid, bid_id))
         
-        # Перенаправить на ЮKassa для оплаты
-        return redirect(payment.confirmation.confirmation_url)
+        # Записать транзакцию
+        conn.execute("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
+                     (g.user["id"], -b["price"], "topup", oid, f"Оплата ставки #{bid_id} (исполнителю)", now_str()))
+        
+        conn.commit()
+        
+        log_event(oid, g.user["id"], f"Ставка принята: {b['price']:.2f} ₽", "bidding", "assigned")
+        notify(b["executor_id"], f"Ставка принята по #{oid}", order_link(oid), "bid")
+        
+        app.logger.info(f"Bid accepted: bid={bid_id}, order={oid}, status='accepted'")
+        
+        flash("Ставка принята. Заказ переведён в работу.", "success")
+        return back(oid)
         
     except Exception as e:
-        app.logger.error(f"YooKassa payment error: {e}", exc_info=True)
-        # Сбросить payment_bid_id и статус ставки в случае ошибки
-        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
-        ex("UPDATE bids SET status='pending' WHERE id=? AND status='payment_pending'", (bid_id,))
-        flash(f"Ошибка создания платежа: {str(e)}. Попробуйте позже.", "error")
+        conn.rollback()
+        app.logger.error(f"accept_bid error: {e}", exc_info=True)
+        flash("Ошибка принятия ставки. Попробуйте позже.", "error")
         return back(oid)
 
 @app.route("/order/<int:oid>/cancel", methods=["POST"])
@@ -2881,55 +2877,6 @@ def cancel_order(oid):
     refund_bidding(o, g.user["id"], "Отмена заказчиком.")
     flash("Заявка отменена.", "success")
     return back(oid)
-
-@app.route("/order/<int:oid>/pay/<int:bid_id>", methods=["POST"])
-@role_required("customer")
-def pay_bid(oid, bid_id):
-    """Повторный редирект на ЮKassa для оплаты ставки."""
-    o = get_order(oid)
-    if o["customer_id"] != g.user["id"] or o["state"] != "bidding":
-        abort(403)
-    
-    b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='payment_pending'", (bid_id, oid), one=True)
-    if not b:
-        flash("Ставка не найдена или уже оплачена.", "error")
-        return back(oid)
-    
-    # Для повторного редиректа нужно найти платеж ЮKassa
-    # Пока ищем платеж по metadata в ЮKassa (требует API вызова для каждого платежа)
-    # Лучше просто создать новый платеж
-    st = get_settings()
-    commission = round(b["price"] * st["commission"], 2)
-    to_pay = round(b["price"] + commission, 2)
-    
-    try:
-        # Создать новый платеж
-        payment = Payment.create({
-            "amount": {"value": f"{to_pay:.2f}", "currency": "RUB"},
-            "capture": True,
-            "confirmation": {"type": "redirect", "return_url": url_for("order_detail", oid=oid, _external=True)},
-            "metadata": {
-                "order_id": str(oid),
-                "bid_id": str(bid_id),
-                "user_id": str(g.user["id"]),
-                "type": "accept_bid"
-            },
-            "description": f"Оплата за заказ #{oid} (повторная попытка)"
-        })
-        
-        if payment and payment.confirmation and payment.confirmation.confirmation_url:
-            # Обновляем payment_bid_id на bid_id (ID ставки в нашей БД)
-            ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
-            app.logger.info(f"Payment redirect (retries) for bid={bid_id}, order={oid}, payment_id={payment.id}")
-            return redirect(payment.confirmation.confirmation_url)
-        else:
-            app.logger.error(f"Payment retry failed: bid={bid_id}, payment={payment}")
-            flash("Ошибка создания платежа. Попробуйте принять ставку заново.", "error")
-            return back(oid)
-    except Exception as e:
-        app.logger.error(f"Payment retry error for bid={bid_id}: {e}", exc_info=True)
-        flash(f"Ошибка платежа: {str(e)}. Попробуйте принять ставку заново.", "error")
-        return back(oid)
 
 @app.route("/order/<int:oid>/start", methods=["POST"])
 @login_required
