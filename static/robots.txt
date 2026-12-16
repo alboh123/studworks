@@ -1,0 +1,29 @@
+# Robots.txt для StudWorks
+# https://studworks.ru
+
+User-agent: *
+Allow: /
+Allow: /api/v1/
+Allow: /author/
+Allow: /service/
+Allow: /order/
+
+# Директории, которые не должны индексироваться
+Disallow: /admin/
+Disallow: /login
+Disallow: /register
+Disallow: /profile/
+Disallow: /settings
+Disallow: /finance
+Disallow: /withdraw
+Disallow: /messages
+Disallow: /notifications
+Disallow: /favorites
+Disallow: /webhook/
+Disallow: /healthz
+
+# Карта сайта
+Sitemap: https://studworks.ru/sitemap.xml
+
+# Правила для поисковых роботов
+Crawl-delay: 1

@@ -1613,6 +1613,107 @@ def favicon():
 def healthz():
     return "ok"
 
+# ============================== SEO ROUTES =============================
+@app.route("/robots.txt")
+def robots_txt():
+    """Генерация robots.txt для SEO."""
+    base_url = request.url_root.rstrip('/')
+    robots = f"""User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /login
+Disallow: /register
+Disallow: /profile/
+Disallow: /settings
+Disallow: /finance
+Disallow: /withdraw
+Disallow: /messages
+Disallow: /notifications
+Disallow: /favorites
+Disallow: /webhook/
+Disallow: /healthz
+
+Sitemap: {base_url}/sitemap.xml
+"""
+    return Response(robots, mimetype="text/plain")
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    """Генерация sitemap.xml для SEO."""
+    base_url = request.url_root.rstrip('/')
+    now = datetime.now().strftime("%Y-%m-%d")
+    
+    # Статические страницы
+    pages = [
+        {"loc": "/", "changefreq": "daily", "priority": "1.0"},
+        {"loc": "/login", "changefreq": "monthly", "priority": "0.5"},
+        {"loc": "/register", "changefreq": "monthly", "priority": "0.5"},
+        {"loc": "/authors", "changefreq": "daily", "priority": "0.8"},
+        {"loc": "/services", "changefreq": "daily", "priority": "0.8"},
+    ]
+    
+    # Динамические страницы заказов (только публичные - в статусе bidding)
+    try:
+        orders = q("SELECT id, updated_at FROM orders WHERE state='bidding' ORDER BY id DESC LIMIT 100")
+        for o in orders:
+            pages.append({
+                "loc": f"/order/{o['id']}",
+                "lastmod": o['updated_at'][:10] if o['updated_at'] else now,
+                "changefreq": "weekly",
+                "priority": "0.7"
+            })
+    except:
+        pass
+    
+    # Страницы исполнителей
+    try:
+        executors = q("SELECT id FROM users WHERE role='executor' AND is_blocked=0 LIMIT 50")
+        for e in executors:
+            pages.append({
+                "loc": f"/user/{e['id']}",
+                "changefreq": "monthly",
+                "priority": "0.6"
+            })
+    except:
+        pass
+    
+    # Генерация XML
+    xml_parts = ['<?xml version="1.0" encoding="UTF-8"?>']
+    xml_parts.append('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
+    
+    for page in pages:
+        xml_parts.append('<url>')
+        xml_parts.append(f'<loc>{base_url}{page["loc"]}</loc>')
+        if 'lastmod' in page:
+            xml_parts.append(f'<lastmod>{page["lastmod"]}</lastmod>')
+        xml_parts.append(f'<changefreq>{page["changefreq"]}</changefreq>')
+        xml_parts.append(f'<priority>{page["priority"]}</priority>')
+        xml_parts.append('</url>')
+    
+    xml_parts.append('</urlset>')
+    
+    return Response('\n'.join(xml_parts), mimetype="application/xml")
+
+@app.route("/schema.json")
+def schema_json():
+    """JSON-LD структурированные данные для главной страницы."""
+    base_url = request.url_root.rstrip('/')
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "StudWorks",
+        "description": "Платформа для заказа студенческих работ: курсовые, дипломы, рефераты, задачи",
+        "url": base_url,
+        "potentialAction": {
+            "@type": "SearchAction",
+            "target": f"{base_url}/search?q={{search_term_string}}",
+            "query-input": "required name=search_term_string"
+        },
+        "sameAs": []
+    }
+    return jsonify(schema)
+
 # ============================== YOOKASSA WEBHOOK =============================
 @app.route("/webhook/yookassa", methods=["POST"])
 def yookassa_webhook():
@@ -1998,10 +2099,14 @@ def register():
         login_ = request.form.get("login", "").strip()
         name = request.form.get("name", "").strip()
         pw = request.form.get("password", "")
+        consent = request.form.get("consent", "").strip() if mode == "register" else "1"
+        
         # Принудительная регистрация только как customer
         role = "customer" 
         
-        if len(login_) < 3 or len(pw) < 6 or not name:
+        if mode == "register" and not consent:
+            flash("Необходимо согласие на обработку персональных данных.", "error")
+        elif len(login_) < 3 or len(pw) < 6 or not name:
             flash("Логин ≥ 3 символов, пароль ≥ 6, укажите имя.", "error")
         elif q("SELECT id FROM users WHERE login=?", (login_,), one=True):
             flash("Логин уже занят.", "error")
@@ -4180,6 +4285,28 @@ T["base.html"] = """
 <!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
+<!-- SEO Meta Tags -->
+<meta name="description" content="{% block meta_description %}StudWorks — платформа для заказа студенческих работ: курсовые, дипломы, рефераты, задачи. Профессиональные авторы, гарантия качества, безопасная оплата.{% endblock %}">
+<meta name="keywords" content="{% block meta_keywords %}курсовая работа, диплом, реферат, студенческие работы, помощь студентам, заказ курсовой, автор курсовых, дипломная работа{% endblock %}">
+<meta name="author" content="StudWorks">
+<meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
+<link rel="canonical" href="{% block canonical_url %}{{ request.url }}{% endblock %}">
+<!-- Open Graph / Facebook -->
+<meta property="og:type" content="{% block og_type %}website{% endblock %}">
+<meta property="og:url" content="{{ request.url }}">
+<meta property="og:title" content="{% block og_title %}StudWorks — Студенческие работы на заказ{% endblock %}">
+<meta property="og:description" content="{% block og_description %}Платформа для заказа студенческих работ: курсовые, дипломы, рефераты. Профессиональные авторы, безопасная оплата.{% endblock %}">
+<meta property="og:image" content="{% block og_image %}{{ url_for('static', filename='og-image.png', _external=True) }}{% endblock %}">
+<meta property="og:site_name" content="StudWorks">
+<meta property="og:locale" content="ru_RU">
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{% block twitter_title %}StudWorks — Студенческие работы на заказ{% endblock %}">
+<meta name="twitter:description" content="{% block twitter_description %}Платформа для заказа студенческих работ: курсовые, дипломы, рефераты.{% endblock %}">
+<meta name="twitter:image" content="{{ url_for('static', filename='og-image.png', _external=True) }}">
+<!-- Additional SEO -->
+<meta name="google-site-verification" content="{% block google_verification %}{% endblock %}">
+<meta name="yandex-verification" content="{% block yandex_verification %}{% endblock %}">
 <title>{% block title %}StudWorks{% endblock %}</title>
 <link rel="icon" href="{{ url_for('favicon') }}">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'{{ g.user.theme if g.user else '' }}'||'light'}catch(e){}</script>
@@ -4594,10 +4721,27 @@ color:#ccd7e8;padding:60px;display:flex;flex-direction:column;justify-content:ce
 .auth-list li{display:flex;gap:13px;align-items:flex-start;padding:11px 0;font-size:16px;color:#ccd7e8}
 .auth-list .tick{width:22px;height:22px;border-radius:50%;background:rgba(45,212,191,.2);color:#5eead4;display:grid;place-items:center;font-size:11px;flex:none;margin-top:2px}
 .auth-main{display:flex;align-items:center;justify-content:center;padding:48px 24px;background:var(--bg)}
-.auth-card{width:min(460px,100%)}
-.auth-card h1{font-size:30px;margin-bottom:8px}
-.auth-card>.muted{margin-bottom:26px;font-size:16px}
-</style></head>
+.auth-card{width:min(460px,100%)}\n.auth-card h1{font-size:30px;margin-bottom:8px}\n.auth-card>.muted{margin-bottom:26px;font-size:16px}
+</style>
+<!-- JSON-LD Structured Data -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "name": "StudWorks",
+  "description": "Платформа для заказа студенческих работ",
+  "url": "{{ request.url_root }}",
+  "logo": "{{ url_for('static', filename='logo.png', _external=True) }}",
+  "contactPoint": {
+    "@type": "ContactPoint",
+    "contactType": "customer service",
+    "availableLanguage": "Russian"
+  },
+  "sameAs": []
+}
+</script>
+{% block structured_data %}{% endblock %}
+</head>
 <body data-role="{{ g.user.role if g.user else 'anon' }}">
 <a class="skip" href="#main-content">Перейти к содержимому</a>
 {% if g.user %}
@@ -4833,6 +4977,27 @@ var main=document.querySelector('.content');if(main)main.insertBefore(d,main.fir
 """
 T["landing.html"] = """
 {% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}StudWorks — Студенческие работы на заказ: курсовые, дипломы, рефераты{% endblock %}
+{% block meta_description %}Закажите курсовую, диплом, реферат или другую студенческую работу. Безопасная сделка, Hold-платежи, проверенные авторы, гарантия качества.{% endblock %}
+{% block meta_keywords %}курсовая работа на заказ, диплом на заказ, реферат на заказ, студенческие работы, помощь студентам, заказать курсовую, автор курсовых, дипломная работа на заказ{% endblock %}
+{% block og_title %}StudWorks — Студенческие работы на заказ{% endblock %}
+{% block og_description %}Безопасная сделка, проверенные авторы, гарантия качества. Курсовые, дипломы, рефераты.{% endblock %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "StudWorks",
+  "description": "Платформа для заказа студенческих работ",
+  "url": "{{ request.url_root }}",
+  "potentialAction": {
+    "@type": "SearchAction",
+    "target": "{{ request.url_root }}search?q={search_term_string}",
+    "query-input": "required name=search_term_string"
+  }
+}
+</script>
+{% endblock %}
 {% block public %}
 <div class="mk">
 <nav class="mk-nav"><div class="mk-nav-in">
@@ -4948,6 +5113,12 @@ T["auth.html"] = """
 {% endif %}
 <div class="field"><label>Пароль</label><input type="password" name="password" required minlength="6"
 autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}"></div>
+{% if mode == 'register' %}
+<div class="field checkline" style="margin:16px 0 20px">
+<input type="checkbox" name="consent" id="consent" required>
+<label for="consent">Я согласен на обработку персональных данных в соответствии с <a href="/privacy" target="_blank">Политикой конфиденциальности</a></label>
+</div>
+{% endif %}
 <button class="btn btn-primary btn-block">{{ 'Создать аккаунт' if mode == 'register' else 'Войти' }}</button>
 </form>
 <p class="muted" style="margin-top:16px">
@@ -5168,7 +5339,30 @@ T["overview.html"] = """
 {% endblock %}
 """
 T["order.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}#{{ o.id }} {{ o.title }} — StudWorks{% endblock %}
+{% block meta_description %}Заказ #{{ o.id }}: {{ o.title }}. {{ o.work_type }}{% if o.subject %}, {{ o.subject }}{% endif %}. Бюджет {{ o.price|money if o.price else o.budget|money }}.{% endblock %}
+{% block meta_keywords %}{{ o.work_type }}, студенческая работа, заказ {{ o.work_type }}{% if o.subject %}, {{ o.subject }}{% endif %}{% endblock %}
+{% block og_title %}#{{ o.id }} {{ o.title }}{% endblock %}
+{% block og_description %}{{ o.work_type }}{% if o.subject %} · {{ o.subject }}{% endif %} · {{ o.price|money if o.price else o.budget|money }}{% endblock %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Service",
+  "name": "{{ o.title }}",
+  "description": "{{ o.description[:200] }}",
+  "serviceType": "{{ o.work_type }}",
+  "offers": {
+    "@type": "Offer",
+    "price": "{{ o.price if o.price else o.budget }}",
+    "priceCurrency": "RUB",
+    "availability": "https://schema.org/InStock"
+  }
+}
+</script>
+{% endblock %}
+{% block content %}
 {% set u = g.user %}{% set is_customer = u.id == o.customer_id %}
 {% set is_exec = o.executor_id and u.id == o.executor_id %}{% set is_admin = u.role == 'admin' %}
 <header class="page-head">
@@ -5677,7 +5871,13 @@ data-confirm="Оформить заказ за {{ s.price|money }}? Сумма �
 {% endblock %}
 """
 T["authors.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}Исполнители — StudWorks{% endblock %}
+{% block meta_description %}Каталог проверенных исполнителей студенческих работ. Рейтинги, отзывы, портфолио. Выберите автора для курсовой, диплома или реферата.{% endblock %}
+{% block meta_keywords %}исполнители курсовых, авторы дипломов, специалисты студенческих работ, рейтинг авторов{% endblock %}
+{% block og_title %}Каталог исполнителей — StudWorks{% endblock %}
+{% block og_description %}{{ total }} проверенных авторов с рейтингами и портфолио.{% endblock %}
+{% block content %}
 <header class="page-head"><div><h1>Каталог исполнителей</h1><p class="page-sub num">{{ total }} специалистов с рейтингами и подтверждённой квалификацией</p></div></header>
 <div class="card card-tight"><form class="filters" method="get">
 <div style="flex:2"><label>Поиск</label><input name="q" value="{{ request.args.get('q','') }}" placeholder="Имя или специализация"></div>
@@ -5708,7 +5908,31 @@ T["authors.html"] = """
 {% endblock %}
 """
 T["profile.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}{{ u.name }} — профиль исполнителя StudWorks{% endblock %}
+{% block meta_description %}{{ u.name }} — исполнитель на StudWorks. Рейтинг {{ rating|round(1) }}, выполнено {{ done }} работ. {{ u.specialization }}{% endblock %}
+{% block meta_keywords %}{{ u.name }}, исполнитель курсовых, автор дипломов{% if u.specialization %}, {{ u.specialization }}{% endif %}{% endblock %}
+{% block og_title %}{{ u.name }} — исполнитель StudWorks{% endblock %}
+{% block og_description %}Рейтинг {{ rating|round(1) }}, {{ done }} выполненных работ.{% endblock %}
+{% block structured_data %}
+{% if u.role == 'executor' %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Person",
+  "name": "{{ u.name }}",
+  "description": "{{ u.specialization }}",
+  "jobTitle": "Исполнитель студенческих работ",
+  "aggregateRating": {
+    "@type": "AggregateRating",
+    "ratingValue": "{{ rating|round(1) }}",
+    "reviewCount": "{{ reviews_count }}"
+  }
+}
+</script>
+{% endif %}
+{% endblock %}
+{% block content %}
 {% set lvl = level_of(done) %}
 <div class="grid"><div>
 <div class="card">
