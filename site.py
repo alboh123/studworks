@@ -2464,44 +2464,22 @@ def order_detail(oid):
         abort(403)
     
     # Проверить, не изменился ли статус платежа
-    payment_id = o["payment_bid_id"]
-    if payment_id:
-        # Проверить статус платежа в ЮKassa
-        try:
-            payment = Payment.find_one(payment_id)
-            if payment:
-                app.logger.info(f"Payment status check for order={oid}, payment_id={payment_id}, status={payment.status}")
-                
-                # Если оплата прошла успешно
-                if payment.status == "succeeded":
-                    # Найти ставку для этого заказа с payment_pending статусом
-                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
-                    if b:
-                        # Обновить статус локально
-                        conn = db()
-                        try:
-                            conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
-                            conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status='payment_pending'", (oid, b["id"]))
-                            conn.commit()
-                            app.logger.info(f"Bid {b['id']} status updated to accepted (from payment check)")
-                        finally:
-                            conn.close()
-                # Если платеж еще в ожидании, но срок истек - отменить
-                elif payment.status == "canceled" and payment.status_details and payment.status_details.reason == "expired":
-                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
-                    if b:
-                        ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
-                        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
-                        app.logger.info(f"Payment expired, bid {b['id']} marked as rejected")
-                # Если платеж отменен пользователем
-                elif payment.status == "canceled":
-                    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending'", (oid,), one=True)
-                    if b:
-                        ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
-                        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
-                        app.logger.info(f"Payment canceled, bid {b['id']} marked as rejected")
-        except Exception as e:
-            app.logger.error(f"Error checking payment status: {e}", exc_info=True)
+    bid_id = o["payment_bid_id"]
+    if bid_id:
+        # Найти ставку для этого заказа с payment_pending статусом
+        b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='payment_pending'", (bid_id, oid), one=True)
+        if b:
+            # Для проверки статуса платежа используем payment.id из базы, если он сохранен
+            # Или ищем платеж ЮKassa по bid_id в metadata
+            payment_id = b.get("payment_id")  # Если мы сохраним payment_id в bids
+            # Пока не сохраняем payment_id в bids, ищем платеж по metadata
+            try:
+                # Найти платежи по metadata
+                # payment_id = None  # ЮKassa не позволяет найти платеж по metadata
+                # Поэтому проверяем статус платежа по bid_id в webhook
+                pass
+            except Exception as e:
+                app.logger.error(f"Error checking payment status: {e}")
     
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
@@ -2850,16 +2828,10 @@ def accept_bid(oid, bid_id):
             "description": f"Оплата за заказ #{oid} (принятие ставки)"
         })
         
-        # Проверить, что платеж успешно создан и есть URL для подтверждения
-        if not payment or not payment.confirmation or not payment.confirmation.confirmation_url:
-            app.logger.error(f"YooKassa payment created but missing confirmation URL: payment={payment}, confirmation={payment.confirmation if payment else None}")
-            ex("UPDATE bids SET status='pending' WHERE id=? AND status='payment_pending'", (bid_id,))
-            flash("Ошибка создания платежа. Не получен URL для оплаты. Попробуйте позже.", "error")
-            return back(oid)
-        
-        # Сохранить информацию о ставке в базе как "ожидающую оплаты"
+        # Сохранить информацию о платеже в заказе (payment_bid_id ссылается на bids.id, а не на payment.id)
         ex("UPDATE bids SET status='payment_pending' WHERE id=?", (bid_id,))
-        ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (payment.id, oid))
+        # Сохраняем ID ставки (не ID платежа ЮKassa) в payment_bid_id
+        ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
         
         app.logger.info(f"YooKassa payment created for bid={bid_id}, order={oid}, payment_id={payment.id}, url={payment.confirmation.confirmation_url}")
         
@@ -2868,7 +2840,8 @@ def accept_bid(oid, bid_id):
         
     except Exception as e:
         app.logger.error(f"YooKassa payment error: {e}", exc_info=True)
-        # Сбросить статус ставки в случае ошибки
+        # Сбросить payment_bid_id и статус ставки в случае ошибки
+        ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
         ex("UPDATE bids SET status='pending' WHERE id=? AND status='payment_pending'", (bid_id,))
         flash(f"Ошибка создания платежа: {str(e)}. Попробуйте позже.", "error")
         return back(oid)
@@ -2899,26 +2872,40 @@ def pay_bid(oid, bid_id):
         flash("Ставка не найдена или уже оплачена.", "error")
         return back(oid)
     
-    payment_id = o["payment_bid_id"]
-    if not payment_id:
-        flash("Платеж не найден. Попробуйте принять ставку заново.", "error")
-        return back(oid)
+    # Для повторного редиректа нужно найти платеж ЮKassa
+    # Пока ищем платеж по metadata в ЮKassa (требует API вызова для каждого платежа)
+    # Лучше просто создать новый платеж
+    st = get_settings()
+    commission = round(b["price"] * st["commission"], 2)
+    to_pay = round(b["price"] + commission, 2)
     
-    # Проверить статус платежа в ЮKassa
     try:
-        payment = Payment.find_one(payment_id)
+        # Создать новый платеж
+        payment = Payment.create({
+            "amount": {"value": f"{to_pay:.2f}", "currency": "RUB"},
+            "capture": True,
+            "confirmation": {"type": "redirect", "return_url": url_for("order_detail", oid=oid, _external=True)},
+            "metadata": {
+                "order_id": str(oid),
+                "bid_id": str(bid_id),
+                "user_id": str(g.user["id"]),
+                "type": "accept_bid"
+            },
+            "description": f"Оплата за заказ #{oid} (повторная попытка)"
+        })
+        
         if payment and payment.confirmation and payment.confirmation.confirmation_url:
-            # Обновить payment_bid_id на случай если он изменился
-            ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (payment.id, oid))
-            app.logger.info(f"Payment redirect for bid={bid_id}, order={oid}, payment_id={payment.id}")
+            # Обновляем payment_bid_id на bid_id (ID ставки в нашей БД)
+            ex("UPDATE orders SET payment_bid_id=? WHERE id=?", (bid_id, oid))
+            app.logger.info(f"Payment redirect (retries) for bid={bid_id}, order={oid}, payment_id={payment.id}")
             return redirect(payment.confirmation.confirmation_url)
         else:
-            app.logger.error(f"Payment {payment_id} missing confirmation URL: payment={payment}")
-            flash("Ошибка платежа. Не получен URL для оплаты. Попробуйте принять ставку заново.", "error")
+            app.logger.error(f"Payment retry failed: bid={bid_id}, payment={payment}")
+            flash("Ошибка создания платежа. Попробуйте принять ставку заново.", "error")
             return back(oid)
     except Exception as e:
-        app.logger.error(f"Error checking payment {payment_id}: {e}", exc_info=True)
-        flash(f"Ошибка проверки платежа: {str(e)}.", "error")
+        app.logger.error(f"Payment retry error for bid={bid_id}: {e}", exc_info=True)
+        flash(f"Ошибка платежа: {str(e)}. Попробуйте принять ставку заново.", "error")
         return back(oid)
 
 @app.route("/order/<int:oid>/start", methods=["POST"])
