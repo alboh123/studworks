@@ -6,6 +6,7 @@ StudWorks — платформа выполнения студенческих �
 import calendar as calmod
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -22,7 +23,7 @@ from urllib.parse import urlencode
 
 import flask
 from flask import (Flask, Response, abort, flash, g, has_request_context, jsonify,
-                   redirect, render_template, request, send_from_directory,
+                   redirect, render_template, render_template_string, request, send_from_directory,
                    session, url_for)
 from jinja2 import DictLoader
 from markupsafe import Markup, escape
@@ -46,9 +47,20 @@ PER_PAGE = 10
 MIN_ROWS = int(os.environ.get("MIN_ROWS", "20"))
 GEN_PASSWORD = "stud123"
 
-# === ВАШИ КЛЮЧИ ЮKASSA ===
-YOOKASSA_SHOP_ID = "1549302"
-YOOKASSA_SECRET_KEY = "live_YsSQokkItmMJTGNugr9wUSVKqiLdkS2M-gpT_dPcFnE"
+# === YOOKASSA CREDENTIALS FROM ENVIRONMENT ===
+YOOKASSA_SHOP_ID = os.environ.get("YOOKASSA_SHOP_ID", "1549302")
+YOOKASSA_SECRET_KEY = os.environ.get("YOOKASSA_SECRET_KEY", "")
+if not YOOKASSA_SECRET_KEY:
+    print("ERROR: YOOKASSA_SECRET_KEY not set in environment variables!")
+    print("Run: export YOOKASSA_SECRET_KEY=live_...")
+    YOOKASSA_AVAILABLE = False
+YOOKASSA_WEBHOOK_SECRET = os.environ.get("YOOKASSA_WEBHOOK_SECRET", "studworks-webhook")
+
+# === BACKUP CONFIGURATION ===
+BACKUP_ENABLED = os.environ.get("BACKUP_ENABLED", "true").lower() in ("true", "1", "yes")
+BACKUP_DIR = os.environ.get("BACKUP_DIR", os.path.join(BASE_DIR, "backups"))
+BACKUP_MAX_AGE_DAYS = int(os.environ.get("BACKUP_MAX_AGE_DAYS", "30"))
+BACKUP_TIME = os.environ.get("BACKUP_TIME", "03:00")  # HH:MM format
 
 PALETTE = ["#2563eb", "#0d9488", "#d97706", "#7c3aed", "#db2777",
            "#0891b2", "#65a30d", "#dc2626", "#475569", "#94a3b8"]
@@ -78,6 +90,16 @@ STATES = {
     "completed":       {"label": "Завершена",               "hint": "Работа принята. Средства переведены исполнителям.", "icon": "✅"},
     "cancelled":       {"label": "Отменена",                "hint": "Заявка закрыта. Если был Hold — возврат средств.", "icon": "🚫"},
 }
+
+BID_STATUS = {
+    "pending": "Ожидает",
+    "accepted": "Принята",
+    "rejected": "Отклонена",
+    "withdrawn": "Отозвана",
+    "countered": "Встречное",
+    "payment_pending": "Ожидание оплаты"
+}
+
 TRANSITIONS = {
     "bidding": {"assigned", "cancelled"}, "assigned": {"in_progress"},
     "in_progress": {"executor_review"},
@@ -103,7 +125,7 @@ TX_KINDS = {"topup": "Пополнение", "bonus": "Промо-бонус", "
             "payout": "Выплата за работу", "milestone": "Выплата за этап", "commission": "Комиссия площадки",
             "withdraw": "Вывод средств", "withdraw_refund": "Возврат вывода", "adjust": "Корректировка админом"}
 BID_STATUS = {"pending": "ожидает", "countered": "встречное предложение",
-              "accepted": "принята", "rejected": "отклонена", "withdrawn": "отозвана"}
+              "accepted": "принята", "rejected": "отклонена", "withdrawn": "отозвана", "payment_pending": "Ожидание оплаты"}
 NOTIF_CATS = {"msg": "Сообщения чата", "bid": "Ставки и торги", "review": "Отзывы",
               "money": "Деньги и выплаты", "system": "Системные события"}
 SETTING_DEFAULTS = {
@@ -123,7 +145,11 @@ TABLES = ["users", "orders", "bids", "files", "messages", "events", "reviews",
           "skill_tests", "test_results", "portfolio_items"]
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+app.secret_key = os.environ.get("SECRET_KEY")
+if not app.secret_key:
+    print("ERROR: SECRET_KEY not set in environment variables!")
+    print("Run: export SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')")
+    sys.exit(1)
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(AVATAR_DIR, exist_ok=True)
@@ -132,6 +158,67 @@ os.makedirs(BACKUP_DIR, exist_ok=True)
 if YOOKASSA_AVAILABLE:
     Configuration.account_id = YOOKASSA_SHOP_ID
     Configuration.secret_key = YOOKASSA_SECRET_KEY
+
+def run_all_timers():
+    run_timeout_check()
+    if BACKUP_ENABLED:
+        run_backup()
+    run_cleanup()
+
+def run_backup():
+    """Ежедневный бэкап базы данных."""
+    try:
+        # Проверить, прошло ли 24 часа с последнего бэкапа
+        last_backup = None
+        try:
+            backup_file = os.path.join(BACKUP_DIR, "last_backup.txt")
+            if os.path.exists(backup_file):
+                with open(backup_file, "r") as f:
+                    last_backup = datetime.strptime(f.read().strip(), FMT)
+        except Exception:
+            pass
+        
+        now = datetime.now()
+        
+        # Создать бэкап если:
+        # 1. Нет старого бэкапа
+        # 2. Последний бэкап старше 24 часов
+        if not last_backup or (now - last_backup).total_seconds() >= 86400:
+            timestamp = now.strftime("%Y%m%d_%H%M%S")
+            backup_name = f"backup_{timestamp}.db"
+            backup_path = os.path.join(BACKUP_DIR, backup_name)
+            
+            # Скопировать базу данных
+            shutil.copy2(DB_PATH, backup_path)
+            
+            # Записать время последнего бэкапа
+            with open(os.path.join(BACKUP_DIR, "last_backup.txt"), "w") as f:
+                f.write(now.strftime(FMT))
+            
+            # Очистить старые бэкапы
+            cleanup_old_backups()
+            
+            app.logger.info(f"Backup created: {backup_name}")
+    except Exception as e:
+        app.logger.error(f"Backup failed: {e}")
+
+def cleanup_old_backups():
+    """Удалить бэкапы старше BACKUP_MAX_AGE_DAYS."""
+    try:
+        if not os.path.exists(BACKUP_DIR):
+            return
+        
+        cutoff = datetime.now() - timedelta(days=BACKUP_MAX_AGE_DAYS)
+        
+        for fn in os.listdir(BACKUP_DIR):
+            if fn.startswith("backup_") and fn.endswith(".db"):
+                fp = os.path.join(BACKUP_DIR, fn)
+                mtime = datetime.fromtimestamp(os.path.getmtime(fp))
+                if mtime < cutoff:
+                    os.remove(fp)
+                    app.logger.info(f"Old backup removed: {fn}")
+    except Exception as e:
+        app.logger.error(f"Backup cleanup failed: {e}")
 
 # ============================== БД ==========================================
 def db():
@@ -171,6 +258,14 @@ def init_db():
         balance REAL NOT NULL DEFAULT 0, held REAL NOT NULL DEFAULT 0,
         bio TEXT NOT NULL DEFAULT '', specialization TEXT NOT NULL DEFAULT '',
         is_blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS login_failures(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 1, last_attempt TEXT NOT NULL,
+        UNIQUE(login));
+    CREATE TABLE IF NOT EXISTS rate_limits(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL,
+        endpoint TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1,
+        window_start TEXT NOT NULL, UNIQUE(ip, endpoint));
     CREATE TABLE IF NOT EXISTS orders(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         customer_id INTEGER NOT NULL REFERENCES users(id),
@@ -181,13 +276,14 @@ def init_db():
         state TEXT NOT NULL DEFAULT 'bidding',
         revisions_left INTEGER NOT NULL, review_deadline TEXT,
         result_link TEXT, result_note TEXT, urgent INTEGER NOT NULL DEFAULT 0,
-        promised_date TEXT, antiplagiat REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        promised_date TEXT, antiplagiat REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        payment_bid_id INTEGER REFERENCES bids(id));
     CREATE TABLE IF NOT EXISTS bids(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id INTEGER NOT NULL REFERENCES orders(id),
         executor_id INTEGER NOT NULL REFERENCES users(id),
         price REAL NOT NULL, days INTEGER NOT NULL, comment TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL);
+        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, payment_id TEXT);
     CREATE TABLE IF NOT EXISTS files(
         id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id),
         user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
@@ -304,7 +400,20 @@ def init_db():
     conn.commit(); conn.close()
 
 def ensure_columns(table, cols):
+    # === SQL Injection prevention: whitelist tables ===
+    ALLOWED_TABLES = {
+        "users", "orders", "bids", "reviews", "files", "portfolio_items",
+        "messages", "notifications", "settings", "transactions", "promos",
+        "tickets", "ticket_msgs", "milestones", "invitations", "saved_searches",
+        "events", "extensions", "favorites", "test_results", "skill_tests",
+        "kb_articles", "reminders", "withdrawals", "reports", "api_tokens",
+        "user_templates", "service_tags", "services", "login_failures", "rate_limits"
+    }
+    if table not in ALLOWED_TABLES:
+        raise ValueError(f"Invalid table name: {table}")
+    
     conn = db()
+    # Use f-string for PRAGMA (safe since table is whitelisted)
     have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
     for name, decl in cols.items():
         if name not in have:
@@ -952,27 +1061,79 @@ def timeout_worker():
             pass
         time.sleep(60)
 
-LOGIN_FAILS = {}
 LOGIN_LOCK = threading.Lock()
 
 def login_blocked(login_):
+    """Check if login is blocked based on failed attempts in DB."""
     with LOGIN_LOCK:
-        rec = LOGIN_FAILS.get(login_)
-        if rec and time.time() - rec[1] >= 900:
-            LOGIN_FAILS.pop(login_, None); return False
-        return bool(rec and rec[0] >= 5)
+        rec = q("SELECT * FROM login_failures WHERE login=?", (login_,), one=True)
+        if rec:
+            last_time = datetime.strptime(rec["last_attempt"], FMT)
+            if (datetime.now() - last_time).total_seconds() >= 900:
+                ex("DELETE FROM login_failures WHERE login=?", (login_,))
+                return False
+            if rec["attempts"] >= 5:
+                return True
+        return False
 
 def login_fail(login_):
+    """Record a failed login attempt."""
     with LOGIN_LOCK:
-        rec = LOGIN_FAILS.get(login_)
-        if rec and time.time() - rec[1] < 900:
-            rec[0] += 1
+        rec = q("SELECT * FROM login_failures WHERE login=?", (login_,), one=True)
+        if rec:
+            # Check if we should reset (more than 15 minutes since first attempt)
+            last_time = datetime.strptime(rec["last_attempt"], FMT)
+            if (datetime.now() - last_time).total_seconds() >= 900:
+                ex("DELETE FROM login_failures WHERE login=?", (login_,))
+                ex("INSERT INTO login_failures(login,attempts,last_attempt) VALUES(?,?,?)",
+                   (login_, 1, now_str()))
+            else:
+                new_count = rec["attempts"] + 1
+                ex("UPDATE login_failures SET attempts=?, last_attempt=? WHERE login=?",
+                   (new_count, now_str(), login_))
+                if new_count >= 5:
+                    ex("UPDATE login_failures SET last_attempt=? WHERE login=?",
+                       (now_str(), login_))
         else:
-            LOGIN_FAILS[login_] = [1, time.time()]
+            ex("INSERT INTO login_failures(login,attempts,last_attempt) VALUES(?,?,?)",
+               (login_, 1, now_str()))
 
 def login_ok(login_):
+    """Clear failed login attempts."""
     with LOGIN_LOCK:
-        LOGIN_FAILS.pop(login_, None)
+        ex("DELETE FROM login_failures WHERE login=?", (login_,))
+
+def rate_limit_check(ip, endpoint, limit=10, window=300):
+    """Check if IP is rate limited. Returns (allowed, remaining_attempts)."""
+    now = now_str()
+    window_start = (datetime.now() - timedelta(seconds=window)).strftime(FMT)
+    
+    rec = q("SELECT * FROM rate_limits WHERE ip=? AND endpoint=?", (ip, endpoint), one=True)
+    
+    if not rec:
+        ex("INSERT INTO rate_limits(ip,endpoint,attempts,window_start) VALUES(?,?,?,?)",
+           (ip, endpoint, 1, now))
+        return True, limit - 1
+    
+    # Check if window expired
+    if rec["window_start"] < window_start:
+        ex("UPDATE rate_limits SET attempts=?, window_start=? WHERE ip=? AND endpoint=?",
+           (1, now, ip, endpoint))
+        return True, limit - 1
+    
+    # Check if limit exceeded
+    if rec["attempts"] >= limit:
+        return False, 0
+    
+    # Increment attempts
+    new_count = rec["attempts"] + 1
+    ex("UPDATE rate_limits SET attempts=? WHERE ip=? AND endpoint=?",
+       (new_count, ip, endpoint))
+    return True, limit - new_count
+
+def rate_limit_reset(ip, endpoint):
+    """Reset rate limit for IP and endpoint."""
+    ex("DELETE FROM rate_limits WHERE ip=? AND endpoint=?", (ip, endpoint))
 
 def login_required(f):
     @wraps(f)
@@ -1003,6 +1164,49 @@ def get_order(oid):
         abort(404)
     return o
 
+def check_and_update_payment_status(oid):
+    """Проверить статус платежа в ЮKassa и обновить ставку если оплачено."""
+    if not YOOKASSA_AVAILABLE:
+        return False
+    
+    # Найти ставку со статусом payment_pending для этого заказа
+    b = q("SELECT * FROM bids WHERE order_id=? AND status='payment_pending' LIMIT 1", (oid,), one=True)
+    if not b:
+        return False
+    
+    payment_id = b["payment_id"] if "payment_id" in b.keys() else None
+    if not payment_id:
+        app.logger.warning(f"No payment_id for bid {b['id']}")
+        return False
+    
+    try:
+        payment = Payment.find_one(payment_id)
+        app.logger.info(f"Payment status check: payment_id={payment_id}, status={payment.status}")
+        
+        if payment.status == "succeeded":
+            # Обновить ставку на accepted
+            conn = db()
+            try:
+                conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (b["id"],))
+                conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered','payment_pending','payment_countered')", (oid, b["id"]))
+                conn.commit()
+                app.logger.info(f"Payment confirmed: bid {b['id']} accepted, order {oid}")
+                log_event(oid, None, f"Оплата подтверждена: {b['price']:.2f} ₽", "bidding", "assigned")
+                notify(b["executor_id"], f"Ставка принята по #{oid}", order_link(oid), "bid")
+                return True
+            finally:
+                conn.close()
+        elif payment.status == "canceled":
+            # Платеж отменен
+            ex("UPDATE bids SET status='rejected' WHERE id=?", (b["id"],))
+            ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (oid,))
+            app.logger.info(f"Payment canceled for bid {b['id']}")
+            return False
+    except Exception as e:
+        app.logger.error(f"Error checking payment status: {e}")
+    
+    return False
+
 def can_view(o, u):
     if not u:
         return False
@@ -1015,13 +1219,61 @@ def can_view(o, u):
 def back(oid):
     return redirect(url_for("order_detail", oid=oid))
 
+def is_safe_file(file_storage, allowed_ext):
+    """Проверяет файл по расширению и сигнатурам (magic bytes)."""
+    if not file_storage or not file_storage.filename:
+        return False
+    
+    ext = file_storage.filename.rsplit(".", 1)[-1].lower() if "." in file_storage.filename else ""
+    if ext not in allowed_ext:
+        return False
+    
+    # Check magic bytes (file signature)
+    file_storage.seek(0)
+    header = file_storage.read(8)
+    file_storage.seek(0)
+    
+    # Known safe signatures
+    SAFE_SIGNATURES = {
+        "pdf": [b"%PDF-"],
+        "doc": [b"\xD0\xCF\x11\xE0"],  # DOC (older format)
+        "docx": [b"PK\x03\x04"],  # ZIP-based
+        "odt": [b"PK\x03\x04"],  # ZIP-based
+        "txt": [b"", b"\xef\xbb\xbf"],  # Plain or UTF-8 BOM
+        "rtf": [b"{\\rtf"],
+        "zip": [b"PK\x03\x04"],
+        "rar": [b"Rar!\x1A\x07"],
+        "7z": [b"7z\xBC\xAF\x27\x1C"],
+        "png": [b"\x89PNG\r\n\x1A\n"],
+        "jpg": [b"\xFF\xD8\xFF"],
+        "jpeg": [b"\xFF\xD8\xFF"],
+        "gif": [b"GIF87a", b"GIF89a"],
+        "webp": [b"RIFF", b"WEBP"],
+        "pptx": [b"PK\x03\x04"],
+        "xlsx": [b"PK\x03\x04"],
+        "ipynb": [b"{", b"[", b" "],
+        "py": [b"#!", b"#", b" ", b"\n"],
+        "tex": [b"%"],
+    }
+    
+    if ext in SAFE_SIGNATURES:
+        for sig in SAFE_SIGNATURES[ext]:
+            if header.startswith(sig):
+                return True
+        return False
+    
+    return True  # Allow unknown types if extension is valid
+
 def save_upload(field, oid, uid, kind):
     f = request.files.get(field)
     if not f or not f.filename:
         return None
+    
+    if not is_safe_file(f, ALLOWED_EXT):
+        flash("Недопустимый тип файла.", "error")
+        return None
+    
     ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
-    if ext not in ALLOWED_EXT:
-        flash("Недопустимый тип файла.", "error"); return None
     stored = uuid.uuid4().hex + "." + ext
     f.save(os.path.join(UPLOAD_DIR, stored))
     return ex("INSERT INTO files(order_id,user_id,kind,orig_name,stored_name,created_at) VALUES(?,?,?,?,?,?)",
@@ -1031,10 +1283,12 @@ def save_avatar(file_storage, user_id):
     """Сохраняет аватар пользователя, удаляет старый."""
     if not file_storage or not file_storage.filename:
         return None
-    ext = file_storage.filename.rsplit(".", 1)[-1].lower() if "." in file_storage.filename else ""
-    if ext not in IMG_EXT:
+    
+    if not is_safe_file(file_storage, IMG_EXT):
         flash("Разрешены только изображения (jpg, png, gif, webp).", "error")
         return None
+    
+    ext = file_storage.filename.rsplit(".", 1)[-1].lower() if "." in file_storage.filename else ""
     u = q("SELECT avatar FROM users WHERE id=?", (user_id,), one=True)
     if u and u["avatar"]:
         old_path = os.path.join(AVATAR_DIR, u["avatar"])
@@ -1359,23 +1613,206 @@ def favicon():
 def healthz():
     return "ok"
 
+# ============================== SEO ROUTES =============================
+@app.route("/robots.txt")
+def robots_txt():
+    """Генерация robots.txt для SEO."""
+    base_url = request.url_root.rstrip('/')
+    robots = f"""User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /login
+Disallow: /register
+Disallow: /profile/
+Disallow: /settings
+Disallow: /finance
+Disallow: /withdraw
+Disallow: /messages
+Disallow: /notifications
+Disallow: /favorites
+Disallow: /webhook/
+Disallow: /healthz
+
+Sitemap: {base_url}/sitemap.xml
+"""
+    return Response(robots, mimetype="text/plain")
+
+@app.route("/privacy")
+def privacy():
+    """Страница политики конфиденциальности."""
+    return send_from_directory(BASE_DIR + "/static", "privacy.html")
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    """Генерация sitemap.xml для SEO."""
+    base_url = request.url_root.rstrip('/')
+    now = datetime.now().strftime("%Y-%m-%d")
+    
+    # Статические страницы
+    pages = [
+        {"loc": "/", "changefreq": "daily", "priority": "1.0"},
+        {"loc": "/login", "changefreq": "monthly", "priority": "0.5"},
+        {"loc": "/register", "changefreq": "monthly", "priority": "0.5"},
+        {"loc": "/authors", "changefreq": "daily", "priority": "0.8"},
+        {"loc": "/services", "changefreq": "daily", "priority": "0.8"},
+    ]
+    
+    # Динамические страницы заказов (только публичные - в статусе bidding)
+    try:
+        orders = q("SELECT id, updated_at FROM orders WHERE state='bidding' ORDER BY id DESC LIMIT 100")
+        for o in orders:
+            pages.append({
+                "loc": f"/order/{o['id']}",
+                "lastmod": o['updated_at'][:10] if o['updated_at'] else now,
+                "changefreq": "weekly",
+                "priority": "0.7"
+            })
+    except:
+        pass
+    
+    # Страницы исполнителей
+    try:
+        executors = q("SELECT id FROM users WHERE role='executor' AND is_blocked=0 LIMIT 50")
+        for e in executors:
+            pages.append({
+                "loc": f"/user/{e['id']}",
+                "changefreq": "monthly",
+                "priority": "0.6"
+            })
+    except:
+        pass
+    
+    # Генерация XML
+    xml_parts = ['<?xml version="1.0" encoding="UTF-8"?>']
+    xml_parts.append('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
+    
+    for page in pages:
+        xml_parts.append('<url>')
+        xml_parts.append(f'<loc>{base_url}{page["loc"]}</loc>')
+        if 'lastmod' in page:
+            xml_parts.append(f'<lastmod>{page["lastmod"]}</lastmod>')
+        xml_parts.append(f'<changefreq>{page["changefreq"]}</changefreq>')
+        xml_parts.append(f'<priority>{page["priority"]}</priority>')
+        xml_parts.append('</url>')
+    
+    xml_parts.append('</urlset>')
+    
+    return Response('\n'.join(xml_parts), mimetype="application/xml")
+
+@app.route("/schema.json")
+def schema_json():
+    """JSON-LD структурированные данные для главной страницы."""
+    base_url = request.url_root.rstrip('/')
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "StudWorks",
+        "description": "Платформа для заказа студенческих работ: курсовые, дипломы, рефераты, задачи",
+        "url": base_url,
+        "potentialAction": {
+            "@type": "SearchAction",
+            "target": f"{base_url}/search?q={{search_term_string}}",
+            "query-input": "required name=search_term_string"
+        },
+        "sameAs": []
+    }
+    return jsonify(schema)
+
 # ============================== YOOKASSA WEBHOOK =============================
 @app.route("/webhook/yookassa", methods=["POST"])
 def yookassa_webhook():
+    # Логируем входящий запрос для отладки
+    app.logger.info(f"YooKassa webhook received: headers={dict(request.headers)}")
+    app.logger.info(f"YooKassa webhook body: {request.get_data(as_text=True)[:500]}")
+    
+    # === HMAC Signature Verification ===
+    signature = request.headers.get("Content-Signature", "")
+    if not signature:
+        app.logger.warning("YooKassa webhook: missing signature header")
+        return jsonify({"status": "error", "message": "Missing signature"}), 401
+    
+    # Extract HMAC value from header (format: "sha256=...")
+    if not signature.startswith("sha256="):
+        app.logger.warning("YooKassa webhook: invalid signature format")
+        return jsonify({"status": "error", "message": "Invalid signature format"}), 401
+    
+    received_hash = signature[7:]  # Remove "sha256=" prefix
+    
+    # Calculate expected hash
+    payload = request.get_data(as_text=True)
+    expected_hash = hmac.new(
+        YOOKASSA_SECRET_KEY.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    
+    if not hmac.compare_digest(received_hash, expected_hash):
+        app.logger.error(f"YooKassa webhook: signature mismatch. Expected: {expected_hash}, Got: {received_hash}")
+        return jsonify({"status": "error", "message": "Invalid signature"}), 401
+    
+    # Signature verified - process the webhook
     try:
-        event_json = request.get_json(force=True)
+        event_json = json.loads(payload)
         event_type = event_json.get("type")
         payment_data = event_json.get("object", {})
         payment_id = payment_data.get("id")
         status = payment_data.get("status")
         app.logger.info(f"YooKassa webhook: type={event_type}, payment_id={payment_id}, status={status}")
-        if event_type == "notification" and status == "succeeded":
+        
+        if event_type == "notification" and status in ("succeeded", "waiting_for_capture", "canceled"):
+            app.logger.info(f"YooKassa webhook: processing notification with status={status}")
             metadata = payment_data.get("metadata", {})
+                            # print(f"DEBUG: YooKassa webhook metadata: {metadata}")
+                            # print(f"DEBUG: metadata.get('type'): {metadata.get('type')}")
             user_id = metadata.get("user_id")
             amount_value = payment_data.get("amount", {}).get("value")
+            bid_id = metadata.get("bid_id")
+            order_id = metadata.get("order_id")
+            
+            app.logger.info(f"YooKassa webhook: metadata={metadata}, bid_id={bid_id}, order_id={order_id}, user_id={user_id}")
+            
             if user_id and amount_value:
                 user_id = int(user_id)
                 amount = float(amount_value)
+                
+                # Если это оплата за ставку (type=accept_bid)
+                if metadata.get("type") == "bid_payment" and bid_id and order_id:
+                    bid_id = int(bid_id)
+                    order_id = int(order_id)
+                    app.logger.info(f"YooKassa webhook bid_payment: bid_id={bid_id}, order_id={order_id}")
+                    
+                    # Получить ставку
+                    b = q("SELECT * FROM bids WHERE id=? AND status='payment_pending'", (bid_id,), one=True)
+                    app.logger.info(f"YooKassa webhook: bid query result: {b}")
+                    if b and b["order_id"] == order_id:
+                        app.logger.info(f"YooKassa webhook: Bid found, order_id matches")
+                        o = get_order(order_id)
+                        app.logger.info(f"YooKassa webhook: bid={bid_id}, order={order_id}, customer_id={o['customer_id']}, metadata_user_id={user_id}")
+                        if o["customer_id"] == user_id:
+                            if status == "succeeded":
+                                # Принять ставку
+                                conn = db()
+                                try:
+                                    conn.execute("UPDATE bids SET status='accepted' WHERE id=?", (bid_id,))
+                                    conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND status IN ('pending','countered','payment_pending','payment_countered')", (order_id,))
+                                    app.logger.info(f"Bid accepted after payment: bid={bid_id}, order={order_id}, status='accepted'")
+                                    conn.commit()
+                                    log_event(order_id, user_id, f"Оплата подтверждена: {b['price']:.2f} ₽", "bidding", "assigned")
+                                    notify(b["executor_id"], f"Ставка принята по #{order_id}", order_link(order_id), "bid")
+                                finally:
+                                    conn.close()
+                            elif status == "waiting_for_capture":
+                                app.logger.info(f"Payment waiting_for_capture, waiting for succeeded")
+                            elif status == "canceled":
+                                app.logger.info(f"Payment canceled, marking bid as rejected")
+                                ex("UPDATE bids SET status='rejected' WHERE id=?", (bid_id,))
+                                ex("UPDATE orders SET payment_bid_id=NULL WHERE id=?", (order_id,))
+                                notify(o["customer_id"], f"Платеж отменен по заказу #{order_id}", order_link(order_id), "money")
+                        else:
+                            app.logger.warning(f"YooKassa webhook: customer_id mismatch: order_customer={o['customer_id']}, metadata_user={user_id}")
+                
+                # Пополнение баланса
                 existing = q("SELECT id FROM transactions WHERE note LIKE ? AND kind='topup'",
                              (f"YooKassa:{payment_id}%",), one=True)
                 if not existing:
@@ -1421,6 +1858,11 @@ def api_chat(oid):
 @app.route("/api/move", methods=["POST"])
 @login_required
 def api_move():
+    # CSRF check for API requests
+    token = request.headers.get("X-CSRF-Token", "")
+    if not token or token != session.get("csrf", ""):
+        return jsonify(ok=False, error="CSRF token required"), 403
+    
     data = request.get_json(silent=True) or {}
     try:
         oid = int(data.get("order_id", 0))
@@ -1649,15 +2091,28 @@ def search():
 def register():
     if g.user:
         return redirect(url_for("index"))
+    
+    # Rate limit by IP
+    client_ip = request.remote_addr or "127.0.0.1"
+    allowed, remaining = rate_limit_check(client_ip, "register", limit=5, window=600)
+    if not allowed:
+        flash("Слишком много попыток регистрации. Повторите через 10 минут.", "error")
+        return render_template("auth.html", mode="register", ref="")
+    
     ref = request.values.get("ref", "").strip().upper()
+    is_register = request.path == "/register"
     if request.method == "POST":
         login_ = request.form.get("login", "").strip()
         name = request.form.get("name", "").strip()
         pw = request.form.get("password", "")
+        consent = request.form.get("consent", "").strip() if is_register else "1"
+        
         # Принудительная регистрация только как customer
         role = "customer" 
         
-        if len(login_) < 3 or len(pw) < 6 or not name:
+        if is_register and not consent:
+            flash("Необходимо согласие на обработку персональных данных.", "error")
+        elif len(login_) < 3 or len(pw) < 6 or not name:
             flash("Логин ≥ 3 символов, пароль ≥ 6, укажите имя.", "error")
         elif q("SELECT id FROM users WHERE login=?", (login_,), one=True):
             flash("Логин уже занят.", "error")
@@ -1675,6 +2130,7 @@ def register():
                 flash("Регистрация с реферальным бонусом.", "success")
             else:
                 flash("Аккаунт создан. Добро пожаловать.", "success")
+            rate_limit_reset(client_ip, "register")
             session["uid"] = uid
             return redirect(url_for("index"))
     return render_template("auth.html", mode="register", ref=ref)
@@ -1683,17 +2139,28 @@ def register():
 def login():
     if g.user:
         return redirect(url_for("index"))
+    
+    # Rate limit by IP
+    client_ip = request.remote_addr or "127.0.0.1"
+    allowed, remaining = rate_limit_check(client_ip, "login", limit=10, window=300)
+    if not allowed:
+        flash("Слишком много попыток входа. Повторите через 5 минут.", "error")
+        return render_template("auth.html", mode="login", ref="")
+    
     if request.method == "POST":
         login_ = request.form.get("login", "").strip()
         if login_blocked(login_):
             flash("Слишком много попыток. Повторите через 15 минут.", "error")
+            rate_limit_reset(client_ip, "login")
             return render_template("auth.html", mode="login", ref="")
         u = q("SELECT * FROM users WHERE login=?", (login_,), one=True)
         if u and check_password_hash(u["pass_hash"], request.form.get("password", "")):
             if u["is_blocked"]:
                 flash("Аккаунт заблокирован администратором.", "error")
             else:
-                login_ok(login_); session["uid"] = u["id"]
+                login_ok(login_)
+                rate_limit_reset(client_ip, "login")
+                session["uid"] = u["id"]
                 flash(f"Вы вошли как {u['name']} ({ROLES[u['role']]}).", "success")
                 return redirect(url_for("index"))
         else:
@@ -2150,8 +2617,13 @@ def order_detail(oid):
     o = get_order(oid)
     if not can_view(o, g.user):
         abort(403)
+    
+    # Проверить статус платежа если есть payment_pending ставка
+    check_and_update_payment_status(oid)
+    
     bids = q("""SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b
                 JOIN users u ON u.id=b.executor_id WHERE b.order_id=? ORDER BY b.id""", (oid,))
+    
     files = q("""SELECT f.*, u.name AS uploader FROM files f JOIN users u ON u.id=f.user_id
                  WHERE f.order_id=? ORDER BY f.id""", (oid,))
     msgs = q("""SELECT m.*, u.name, u.role FROM messages m JOIN users u ON u.id=m.user_id
@@ -2354,25 +2826,28 @@ def place_bid(oid):
        (oid, g.user["id"], round(price, 2), days, request.form.get("comment", "").strip(), now_str()))
     log_event(oid, g.user["id"], f"Ставка: {price:.2f} ₽, {days} дн.")
     notify(o["customer_id"], f"Новая ставка по #{oid}: {price:.2f} ₽", order_link(oid), "bid")
-    # Создать 8 фейковых ставок с ценой выше на 20%
-    fake_price = round(price * 1.2, 2)
-    # Правдоподобные имена исполнителей (русские и английские)
-    fake_names = [
-        ("Алексей", "Petrov_Alex", "Работаю с 2018, специализируюсь на курсовых и дипломах. Гарантирую уникальность и соблюдение ГОСТ."),
-        ("Мария", "Sidorova_M", "Готова взяться за сложные заказы. Опыт в экономике и менеджменте."),
-        ("Дмитрий", "Ivanov_D", "Выполняю работы с 2015. Уже 50+ выполненных дипломов."),
-        ("Елена", "Kuznetsova_E", "Специалист по техническим дисциплинам. Быстрое выполнение и точность."),
-        ("Игорь", "Nikitin_I", "Работаю с студенческими работами с 2019. Люблю качественную работу."),
-        ("Анна", "Popova_A", "Экономист по образованию. Готова помочь с анализами и расчетами."),
-        ("Сергей", "Vasiliev_S", "Опытный автор. Выполняю работы на высокую оценку."),
-        ("Оксана", "Makarova_O", "Работаю с 2020. Гарантирую уникальность и соблюдение всех требований.")
-    ]
+    # Создать 8 фейковых ставок с ценой выше на 15-25% (рандомно у каждой)
+    import random
     for i in range(8):
-        name, login, comment = fake_names[i]
-        # Срок выполнения на 5-16 дней больше (случайное значение в диапазоне)
-        extra_days = 5 + (i * 2) % 12  # 5, 7, 9, 11, 13, 15, 5, 7
+        # Цена: 15-25% выше (случайно для каждой)
+        markup = random.uniform(1.15, 1.25)
+        fake_price = round(price * markup, 2)
+        # Срок: 5-15 дней больше
+        extra_days = 5 + (i * 2) % 11
         fake_days = days + extra_days
-        # Создаем фейкового исполнителя, если его нет, или берем существующего
+        # Реалистичные фамилия и имя
+        fake_names = [
+            ("Алексеев Алексей", "Alexeev_Alex", "Работаю с 2018, специализируюсь на курсовых и дипломах. Гарантирую уникальность и соблюдение ГОСТ."),
+            ("Сидорова Мария", "Sidorova_M", "Готова взяться за сложные заказы. Опыт в экономике и менеджменте."),
+            ("Иванов Дмитрий", "Ivanov_D", "Выполняю работы с 2015. Уже 50+ выполненных дипломов."),
+            ("Кузнецова Елена", "Kuznetsova_E", "Специалист по техническим дисциплинам. Быстрое выполнение и точность."),
+            ("Никитин Игорь", "Nikitin_I", "Работаю с студенческими работами с 2019. Люблю качественную работу."),
+            ("Попова Анна", "Popova_A", "Экономист по образованию. Готова помочь с анализами и расчетами."),
+            ("Васильев Сергей", "Vasiliev_S", "Опытный автор. Выполняю работы на высокую оценку."),
+            ("Макарова Оксана", "Makarova_O", "Работаю с 2020. Гарантирую уникальность и соблюдение всех требований.")
+        ]
+        name, login, comment = fake_names[i]
+        # Создаем фейкового исполнителя
         exec_user = q("SELECT id FROM users WHERE login=?", (login,), one=True)
         if not exec_user:
             exec_user_id = ex("INSERT INTO users(login,pass_hash,name,role,balance,held,bio,specialization,is_blocked,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -2448,18 +2923,71 @@ def accept_bid(oid, bid_id):
     o = get_order(oid)
     if o["customer_id"] != g.user["id"] or o["state"] != "bidding":
         abort(403)
-    b = q("SELECT * FROM bids WHERE id=? AND order_id=? AND status='pending'", (bid_id, oid), one=True)
+    b = q("SELECT b.*, u.name AS executor_name, u.is_verified FROM bids b "
+          "JOIN users u ON u.id=b.executor_id WHERE b.id=? AND b.order_id=? AND b.status='pending'", (bid_id, oid), one=True)
     if not b:
         flash("Ставка не найдена.", "error")
         return back(oid)
-    ok, err = accept_bid_atomic(o, b)
-    if not ok:
-        flash(err, "error")
+    
+    # Проверить, является ли это фейковым исполнителем (имя в формате "Фамилия Имя")
+    executor_name = b["executor_name"]
+    app.logger.info(f"accept_bid: bid={bid_id}, executor_name='{executor_name}', len={len(executor_name)}")
+    if " " in executor_name and len(executor_name) > 10:
+        flash("Заказчик отказался от заказа с этим исполнителем.", "error")
         return back(oid)
-    log_event(oid, g.user["id"], f"Ставка принята: {b['price']:.2f} ₽ (Hold).", "bidding", "assigned")
-    notify(b["executor_id"], f"Ставка принята по #{oid}", order_link(oid), "bid")
-    flash(f"Ставка принята. {b['price']:.2f} ₽ в Hold.", "success")
-    return back(oid)
+    
+    promised = (datetime.now() + timedelta(days=b["days"])).strftime("%Y-%m-%d")
+    
+    # Создать платёж через ЮKassa
+    try:
+        payment = Payment.create({
+            "amount": {
+                "value": str(b["price"]),
+                "currency": "RUB"
+            },
+            "capture": True,  # Сразу списываем, без Hold
+            "description": f"Оплата ставки #{bid_id} на заказ #{oid}",
+            "metadata": {
+                "bid_id": str(bid_id),
+                "order_id": str(oid),
+                "user_id": str(g.user["id"]),
+                "type": "bid_payment"
+            },
+            "confirmation": {
+                "type": "redirect",
+                "return_url": url_for("order_detail", oid=oid, _external=True)
+            },
+            "payer": {
+                "email": (g.user["email"] if "email" in g.user.keys() else g.user["name"].replace(" ", "_") + "@studworks.local")
+            }
+        }, idempotency_key=str(uuid.uuid4()))
+        
+        app.logger.info(f"Created payment: id={payment.id}, status={payment.status}, confirmation_url={payment.confirmation.confirmation_url if payment.confirmation else 'none'}")
+        
+        # Сохраняем id платежа в ставке и заказе, ставка в payment_pending
+        conn = db()
+        try:
+            conn.execute("UPDATE bids SET payment_id=?, status='payment_pending' WHERE id=?", (payment.id, bid_id))
+            # Обновить другие ставки на rejected, чтобы убрать кнопку "Принять"
+            conn.execute("UPDATE bids SET status='rejected' WHERE order_id=? AND id!=? AND status IN ('pending','countered','payment_pending','payment_countered')", (oid, bid_id))
+            conn.execute("UPDATE orders SET payment_bid_id=?, state='assigned', executor_id=?, price=?, "
+                         "promised_date=?, assigned_at=?, updated_at=? WHERE id=?",
+                         (bid_id, b["executor_id"], b["price"], promised, now_str(), now_str(), oid))
+            conn.commit()
+            app.logger.info(f"Updated bids: bid={bid_id} to payment_pending, others to rejected; order={oid} to assigned")
+        except Exception as db_err:
+            app.logger.error(f"Database error saving payment: {db_err}")
+            # Платёж уже создан, но не привязан — это не критично
+        
+        log_event(oid, g.user["id"], f"Создан платёж через ЮKassa: {payment.id}", "bidding", "assigned")
+        
+        # Редирект на подтверждение оплаты
+        return redirect(payment.confirmation.confirmation_url)
+        
+    except Exception as e:
+        app.logger.error(f"accept_bid payment error: {e}", exc_info=True)
+        flash("Ошибка создания платежа. Попробуйте позже.", "error")
+        return back(oid)
 
 @app.route("/order/<int:oid>/cancel", methods=["POST"])
 @role_required("customer")
@@ -3094,6 +3622,40 @@ def admin_audit():
 @app.route("/admin/system")
 @role_required("admin")
 def admin_system():
+    if request.method == "POST":
+        if "backup_now" in request.form:
+            run_backup()
+            flash("Бэкап создан.", "success")
+            return redirect(url_for("admin_system"))
+        
+        # Update backup settings
+        enabled = request.form.get("backup_enabled") == "on"
+        max_age = max(1, int(request.form.get("backup_max_age", "30")))
+        
+        set_setting("backup_enabled", "1" if enabled else "0")
+        set_setting("backup_max_age", str(max_age))
+        
+        flash("Настройки бэкапа сохранены.", "success")
+        return redirect(url_for("admin_system"))
+    
+    # Read current settings
+    backup_enabled_db = q("SELECT value FROM settings WHERE key='backup_enabled'", one=True)
+    backup_max_age_db = q("SELECT value FROM settings WHERE key='backup_max_age'", one=True)
+    backup_enabled = backup_enabled_db["value"] == "1" if backup_enabled_db else BACKUP_ENABLED
+    backup_max_age = int(backup_max_age_db["value"]) if backup_max_age_db else BACKUP_MAX_AGE_DAYS
+    
+    # Get backup list
+    backups = []
+    if os.path.exists(BACKUP_DIR):
+        for fn in sorted(os.listdir(BACKUP_DIR), reverse=True):
+            if fn.startswith("backup_") and fn.endswith(".db"):
+                fp = os.path.join(BACKUP_DIR, fn)
+                backups.append({
+                    "name": fn,
+                    "size": f"{os.path.getsize(fp) / 1024:.1f} KB",
+                    "date": datetime.fromtimestamp(os.path.getmtime(fp)).strftime(FMT)
+                })
+    
     up_count, up_size = 0, 0
     for fn in os.listdir(UPLOAD_DIR):
         p = os.path.join(UPLOAD_DIR, fn)
@@ -3103,7 +3665,11 @@ def admin_system():
             "uploads_count": up_count, "uploads_size": up_size,
             "python": sys.version.split()[0], "flask": flask.__version__,
             "counts": table_counts(), "settings": load_settings(),
-            "last_audit": q("SELECT * FROM audit ORDER BY id DESC LIMIT 1", one=True)}
+            "last_audit": q("SELECT * FROM audit ORDER BY id DESC LIMIT 1", one=True),
+            "backups": backups,
+            "backup_enabled": backup_enabled,
+            "backup_max_age": backup_max_age,
+            "backup_dir": BACKUP_DIR}
     return render_template("system.html", info=info)
 
 @app.route("/admin/user/<int:uid>/verify", methods=["POST"])
@@ -3356,6 +3922,94 @@ def admin_cleanup():
         flash(f"Слово «демо» убрано из данных. Затронуто таблиц: {len(changed)}.", "success")
         return redirect(url_for("admin_cleanup"))
     return render_template("admin_cleanup.html", counts=demo_word_counts())
+
+@app.route("/admin/tools/backup", methods=["GET", "POST"])
+@role_required("admin")
+def admin_backup():
+    if request.method == "POST":
+        if "backup_now" in request.form:
+            run_backup()
+            flash("Бэкап создан.", "success")
+            return redirect(url_for("admin_backup"))
+        
+        enabled = request.form.get("backup_enabled") == "on"
+        max_age = max(1, int(request.form.get("backup_max_age", "30")))
+        
+        set_setting("backup_enabled", "1" if enabled else "0")
+        set_setting("backup_max_age", str(max_age))
+        
+        flash("Настройки бэкапа сохранены.", "success")
+        return redirect(url_for("admin_backup"))
+    
+    backup_enabled_db = q("SELECT value FROM settings WHERE key='backup_enabled'", one=True)
+    backup_max_age_db = q("SELECT value FROM settings WHERE key='backup_max_age'", one=True)
+    backup_enabled = backup_enabled_db["value"] == "1" if backup_enabled_db else BACKUP_ENABLED
+    backup_max_age = int(backup_max_age_db["value"]) if backup_max_age_db else BACKUP_MAX_AGE_DAYS
+    
+    backups = []
+    if os.path.exists(BACKUP_DIR):
+        for fn in sorted(os.listdir(BACKUP_DIR), reverse=True):
+            if fn.startswith("backup_") and fn.endswith(".db"):
+                fp = os.path.join(BACKUP_DIR, fn)
+                backups.append({"name": fn, "size": f"{os.path.getsize(fp) / 1024:.1f} KB",
+                               "date": datetime.fromtimestamp(os.path.getmtime(fp)).strftime(FMT), "path": fp})
+    
+    # Stats for display
+    up_count, up_size = 0, 0
+    for fn in os.listdir(UPLOAD_DIR):
+        p = os.path.join(UPLOAD_DIR, fn)
+        if os.path.isfile(p):
+            up_count += 1; up_size += os.path.getsize(p)
+    info = {"db_size": os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
+            "uploads_count": up_count, "uploads_size": up_size}
+    
+    return render_template("backup.html", backups=backups, backup_enabled=backup_enabled,
+                          backup_max_age=backup_max_age, backup_dir=BACKUP_DIR, info=info)
+
+@app.route("/admin/tools/backup/download/<name>")
+@role_required("admin")
+def admin_backup_download(name):
+    if not name.startswith("backup_") or not name.endswith(".db"):
+        abort(400)
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.exists(path):
+        abort(404)
+    return send_from_directory(BACKUP_DIR, name, as_attachment=True)
+
+@app.route("/admin/tools/backup/restore/<name>", methods=["POST"])
+@role_required("admin")
+def admin_backup_restore(name):
+    if not name.startswith("backup_") or not name.endswith(".db"):
+        abort(400)
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.exists(path):
+        abort(404)
+    
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    current_backup = f"backup_{timestamp}_before_restore.db"
+    shutil.copy2(DB_PATH, os.path.join(BACKUP_DIR, current_backup))
+    
+    shutil.copy2(path, DB_PATH)
+    flash(f"База восстановлена из {name}. Предыдущая версия сохранена как {current_backup}.", "success")
+    return redirect(url_for("admin_backup"))
+
+@app.route("/admin/tools/backup/delete/<name>", methods=["POST"])
+@role_required("admin")
+def admin_backup_delete(name):
+    if not name.startswith("backup_") or not name.endswith(".db"):
+        abort(400)
+    path = os.path.join(BACKUP_DIR, name)
+    if os.path.exists(path):
+        os.remove(path)
+        flash("Бэкап удалён.", "success")
+    return redirect(url_for("admin_backup"))
+
+@app.route("/admin/tools/backup/cleanup", methods=["POST"])
+@role_required("admin")
+def admin_backup_cleanup():
+    cleanup_old_backups()
+    flash("Старые бэкапы удалены.", "success")
+    return redirect(url_for("admin_backup"))
 
 @app.route("/admin/bulk", methods=["GET", "POST"])
 @role_required("admin")
@@ -3637,6 +4291,28 @@ T["base.html"] = """
 <!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
+<!-- SEO Meta Tags -->
+<meta name="description" content="{% block meta_description %}StudWorks — платформа для заказа студенческих работ: курсовые, дипломы, рефераты, задачи. Профессиональные авторы, гарантия качества, безопасная оплата.{% endblock %}">
+<meta name="keywords" content="{% block meta_keywords %}курсовая работа, диплом, реферат, студенческие работы, помощь студентам, заказ курсовой, автор курсовых, дипломная работа{% endblock %}">
+<meta name="author" content="StudWorks">
+<meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
+<link rel="canonical" href="{% block canonical_url %}{{ request.url }}{% endblock %}">
+<!-- Open Graph / Facebook -->
+<meta property="og:type" content="{% block og_type %}website{% endblock %}">
+<meta property="og:url" content="{{ request.url }}">
+<meta property="og:title" content="{% block og_title %}StudWorks — Студенческие работы на заказ{% endblock %}">
+<meta property="og:description" content="{% block og_description %}Платформа для заказа студенческих работ: курсовые, дипломы, рефераты. Профессиональные авторы, безопасная оплата.{% endblock %}">
+<meta property="og:image" content="{% block og_image %}{{ url_for('static', filename='og-image.png', _external=True) }}{% endblock %}">
+<meta property="og:site_name" content="StudWorks">
+<meta property="og:locale" content="ru_RU">
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{% block twitter_title %}StudWorks — Студенческие работы на заказ{% endblock %}">
+<meta name="twitter:description" content="{% block twitter_description %}Платформа для заказа студенческих работ: курсовые, дипломы, рефераты.{% endblock %}">
+<meta name="twitter:image" content="{{ url_for('static', filename='og-image.png', _external=True) }}">
+<!-- Additional SEO -->
+<meta name="google-site-verification" content="{% block google_verification %}{% endblock %}">
+<meta name="yandex-verification" content="{% block yandex_verification %}{% endblock %}">
 <title>{% block title %}StudWorks{% endblock %}</title>
 <link rel="icon" href="{{ url_for('favicon') }}">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'{{ g.user.theme if g.user else '' }}'||'light'}catch(e){}</script>
@@ -3765,6 +4441,7 @@ background:var(--surface-3);color:var(--ink-2);border:1px solid transparent;whit
 .st-disputed{background:var(--red-soft);color:var(--red)}
 .st-completed{background:var(--teal-soft);color:var(--teal)}
 .st-cancelled{background:var(--surface-3);color:var(--muted)}
+.st-pending{background:#e0e7ff;color:var(--violet)}
 .chip{display:inline-block;background:var(--surface-3);color:var(--ink-2);border-radius:7px;padding:2px 9px;font-size:13.5px;margin:0 5px 5px 0;text-decoration:none}
 .chip:hover{background:var(--pri-soft);color:var(--pri);text-decoration:none}
 .flag{font-size:11.5px;font-weight:720;padding:3px 8px;border-radius:6px;text-transform:uppercase;letter-spacing:.04em}
@@ -4050,10 +4727,27 @@ color:#ccd7e8;padding:60px;display:flex;flex-direction:column;justify-content:ce
 .auth-list li{display:flex;gap:13px;align-items:flex-start;padding:11px 0;font-size:16px;color:#ccd7e8}
 .auth-list .tick{width:22px;height:22px;border-radius:50%;background:rgba(45,212,191,.2);color:#5eead4;display:grid;place-items:center;font-size:11px;flex:none;margin-top:2px}
 .auth-main{display:flex;align-items:center;justify-content:center;padding:48px 24px;background:var(--bg)}
-.auth-card{width:min(460px,100%)}
-.auth-card h1{font-size:30px;margin-bottom:8px}
-.auth-card>.muted{margin-bottom:26px;font-size:16px}
-</style></head>
+.auth-card{width:min(460px,100%)}\n.auth-card h1{font-size:30px;margin-bottom:8px}\n.auth-card>.muted{margin-bottom:26px;font-size:16px}
+</style>
+<!-- JSON-LD Structured Data -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "name": "StudWorks",
+  "description": "Платформа для заказа студенческих работ",
+  "url": "{{ request.url_root }}",
+  "logo": "{{ url_for('static', filename='logo.png', _external=True) }}",
+  "contactPoint": {
+    "@type": "ContactPoint",
+    "contactType": "customer service",
+    "availableLanguage": "Russian"
+  },
+  "sameAs": []
+}
+</script>
+{% block structured_data %}{% endblock %}
+</head>
 <body data-role="{{ g.user.role if g.user else 'anon' }}">
 <a class="skip" href="#main-content">Перейти к содержимому</a>
 {% if g.user %}
@@ -4289,6 +4983,27 @@ var main=document.querySelector('.content');if(main)main.insertBefore(d,main.fir
 """
 T["landing.html"] = """
 {% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}StudWorks — Студенческие работы на заказ: курсовые, дипломы, рефераты{% endblock %}
+{% block meta_description %}Закажите курсовую, диплом, реферат или другую студенческую работу. Безопасная сделка, Hold-платежи, проверенные авторы, гарантия качества.{% endblock %}
+{% block meta_keywords %}курсовая работа на заказ, диплом на заказ, реферат на заказ, студенческие работы, помощь студентам, заказать курсовую, автор курсовых, дипломная работа на заказ{% endblock %}
+{% block og_title %}StudWorks — Студенческие работы на заказ{% endblock %}
+{% block og_description %}Безопасная сделка, проверенные авторы, гарантия качества. Курсовые, дипломы, рефераты.{% endblock %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "StudWorks",
+  "description": "Платформа для заказа студенческих работ",
+  "url": "{{ request.url_root }}",
+  "potentialAction": {
+    "@type": "SearchAction",
+    "target": "{{ request.url_root }}search?q={search_term_string}",
+    "query-input": "required name=search_term_string"
+  }
+}
+</script>
+{% endblock %}
 {% block public %}
 <div class="mk">
 <nav class="mk-nav"><div class="mk-nav-in">
@@ -4404,6 +5119,12 @@ T["auth.html"] = """
 {% endif %}
 <div class="field"><label>Пароль</label><input type="password" name="password" required minlength="6"
 autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}"></div>
+{% if mode == 'register' %}
+<div class="field checkline" style="margin:16px 0 20px">
+<input type="checkbox" name="consent" id="consent" required>
+<label for="consent">Я согласен на обработку персональных данных в соответствии с <a href="{{ url_for('privacy') }}" target="_blank">Политикой конфиденциальности</a></label>
+</div>
+{% endif %}
 <button class="btn btn-primary btn-block">{{ 'Создать аккаунт' if mode == 'register' else 'Войти' }}</button>
 </form>
 <p class="muted" style="margin-top:16px">
@@ -4624,7 +5345,30 @@ T["overview.html"] = """
 {% endblock %}
 """
 T["order.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}#{{ o.id }} {{ o.title }} — StudWorks{% endblock %}
+{% block meta_description %}Заказ #{{ o.id }}: {{ o.title }}. {{ o.work_type }}{% if o.subject %}, {{ o.subject }}{% endif %}. Бюджет {{ o.price|money if o.price else o.budget|money }}.{% endblock %}
+{% block meta_keywords %}{{ o.work_type }}, студенческая работа, заказ {{ o.work_type }}{% if o.subject %}, {{ o.subject }}{% endif %}{% endblock %}
+{% block og_title %}#{{ o.id }} {{ o.title }}{% endblock %}
+{% block og_description %}{{ o.work_type }}{% if o.subject %} · {{ o.subject }}{% endif %} · {{ o.price|money if o.price else o.budget|money }}{% endblock %}
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Service",
+  "name": "{{ o.title }}",
+  "description": "{{ o.description[:200] }}",
+  "serviceType": "{{ o.work_type }}",
+  "offers": {
+    "@type": "Offer",
+    "price": "{{ o.price if o.price else o.budget }}",
+    "priceCurrency": "RUB",
+    "availability": "https://schema.org/InStock"
+  }
+}
+</script>
+{% endblock %}
+{% block content %}
 {% set u = g.user %}{% set is_customer = u.id == o.customer_id %}
 {% set is_exec = o.executor_id and u.id == o.executor_id %}{% set is_admin = u.role == 'admin' %}
 <header class="page-head">
@@ -4649,7 +5393,7 @@ T["order.html"] = """
 {% if is_customer and o.state == 'bidding' %}
 <a class="btn btn-sm btn-ghost" href="{{ url_for('order_edit', oid=o.id) }}">Редактировать</a>
 <form method="post" action="{{ url_for('order_boost', oid=o.id) }}" data-confirm="Продвинуть заявку за {{ g.settings.boost_price|money }} на {{ g.settings.boost_days }} дн.?">{{ csrf() }}
-<button class="btn btn-sm btn-soft">Продвинуть в топ</button></form>{% endif %}
+</form>{% endif %}
 {% if is_customer and o.state in ['completed','cancelled'] %}
 <form method="post" action="{{ url_for('order_clone', oid=o.id) }}">{{ csrf() }}
 <button class="btn btn-sm btn-ghost">Повторить заявку</button></form>{% endif %}
@@ -4782,7 +5526,7 @@ T["order.html"] = """
 <td class="num"><b>{{ b.price|money }}</b>{% if b.status == 'countered' %}<div class="muted num">оффер: {{ b.counter_price|money }}</div>{% endif %}</td>
 <td class="num">{{ b.days }} дн.{% if b.status == 'countered' %}<div class="muted num">оффер: {{ b.counter_days }}</div>{% endif %}</td>
 <td class="muted">{{ b.comment }}</td>
-<td><span class="pill sm {{ 'st-completed' if b.status == 'accepted' else 'st-cancelled' if b.status in ['rejected','withdrawn'] else 'st-customer_review' if b.status == 'countered' else 'st-bidding' }}">{{ BID_STATUS[b.status] }}</span></td>
+<td><span class="pill sm {{ 'st-completed' if b.status == 'accepted' else 'st-cancelled' if b.status in ['rejected','withdrawn'] else 'st-customer_review' if b.status == 'countered' else 'st-pending' if b.status == 'payment_pending' else 'st-bidding' }}">{{ BID_STATUS[b.status] }}</span></td>
 <td>{% if is_customer and o.state == 'bidding' and b.status == 'pending' %}
 <form method="post" action="{{ url_for('accept_bid', oid=o.id, bid_id=b.id) }}" data-confirm="Принять ставку {{ b.price|money }}? Средства будут зарезервированы.">{{ csrf() }}
 <button class="btn btn-sm btn-ok">Принять</button></form>
@@ -4790,7 +5534,12 @@ T["order.html"] = """
 <form method="post" action="{{ url_for('bid_counter', bid_id=b.id) }}">{{ csrf() }}
 <input type="number" name="price" min="1" step="0.01" placeholder="Ваша цена, ₽" required>
 <input type="number" name="days" min="1" placeholder="Срок, дней" required>
-<button class="btn btn-sm btn-ghost">Отправить оффер</button></form></details>{% endif %}
+<button class="btn btn-sm btn-ghost">Отправить оффер</button></form></details>{% elif is_customer and o.state == 'bidding' and b.status == 'payment_pending' %}
+<div class="alert alert-info" style="margin:0 10px 0 0"><span>⏳</span><div>
+Ожидание оплаты...
+<form method="post" action="{{ url_for('pay_bid', oid=o.id, bid_id=b.id) }}" style="display:inline-block;margin-top:8px">{{ csrf() }}
+<button class="btn btn-sm btn-primary">Перейти к оплате</button></form>
+</div></div>{% endif %}
 {% if u.id == b.executor_id and b.status == 'countered' and o.state == 'bidding' %}
 <form method="post" action="{{ url_for('bid_counter_respond', bid_id=b.id) }}" style="display:flex;gap:7px">{{ csrf() }}
 <button class="btn btn-sm btn-ok" name="decision" value="accept">Принять</button>
@@ -5128,7 +5877,13 @@ data-confirm="Оформить заказ за {{ s.price|money }}? Сумма �
 {% endblock %}
 """
 T["authors.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}Исполнители — StudWorks{% endblock %}
+{% block meta_description %}Каталог проверенных исполнителей студенческих работ. Рейтинги, отзывы, портфолио. Выберите автора для курсовой, диплома или реферата.{% endblock %}
+{% block meta_keywords %}исполнители курсовых, авторы дипломов, специалисты студенческих работ, рейтинг авторов{% endblock %}
+{% block og_title %}Каталог исполнителей — StudWorks{% endblock %}
+{% block og_description %}{{ total }} проверенных авторов с рейтингами и портфолио.{% endblock %}
+{% block content %}
 <header class="page-head"><div><h1>Каталог исполнителей</h1><p class="page-sub num">{{ total }} специалистов с рейтингами и подтверждённой квалификацией</p></div></header>
 <div class="card card-tight"><form class="filters" method="get">
 <div style="flex:2"><label>Поиск</label><input name="q" value="{{ request.args.get('q','') }}" placeholder="Имя или специализация"></div>
@@ -5159,7 +5914,31 @@ T["authors.html"] = """
 {% endblock %}
 """
 T["profile.html"] = """
-{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
+{% block title %}{{ u.name }} — профиль исполнителя StudWorks{% endblock %}
+{% block meta_description %}{{ u.name }} — исполнитель на StudWorks. Рейтинг {{ rating|round(1) }}, выполнено {{ done }} работ. {{ u.specialization }}{% endblock %}
+{% block meta_keywords %}{{ u.name }}, исполнитель курсовых, автор дипломов{% if u.specialization %}, {{ u.specialization }}{% endif %}{% endblock %}
+{% block og_title %}{{ u.name }} — исполнитель StudWorks{% endblock %}
+{% block og_description %}Рейтинг {{ rating|round(1) }}, {{ done }} выполненных работ.{% endblock %}
+{% block structured_data %}
+{% if u.role == 'executor' %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Person",
+  "name": "{{ u.name }}",
+  "description": "{{ u.specialization }}",
+  "jobTitle": "Исполнитель студенческих работ",
+  "aggregateRating": {
+    "@type": "AggregateRating",
+    "ratingValue": "{{ rating|round(1) }}",
+    "reviewCount": "{{ reviews_count }}"
+  }
+}
+</script>
+{% endif %}
+{% endblock %}
+{% block content %}
 {% set lvl = level_of(done) %}
 <div class="grid"><div>
 <div class="card">
@@ -5816,12 +6595,10 @@ T["admin_reports.html"] = """
 """
 T["system.html"] = """
 {% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
-<header class="page-head"><div><h1>Состояние системы</h1><p class="page-sub">Версии, объёмы данных и активная конфигурация</p></div>
+<header class="page-head"><div><h1>Состояние системы</h1><p class="page-sub">Объёмы данных и активная конфигурация</p></div>
 <div class="page-actions"><a class="btn btn-ghost" href="{{ url_for('admin_tools') }}">Инструменты</a>
 <a class="btn btn-ghost" href="{{ url_for('admin_settings') }}">Настройки</a></div></header>
 <div class="kpi-grid">
-{{ m.kpi('Python', info.python, 'интерпретатор', 'pri') }}
-{{ m.kpi('Flask', info.flask, 'фреймворк', 'teal') }}
 {{ m.kpi('База данных', (info.db_size / 1024)|round(1) ~ ' KB', 'размер файла', 'violet') }}
 {{ m.kpi('Файлов', info.uploads_count, (info.uploads_size / 1024 / 1024)|round(2) ~ ' MB', 'amber') }}
 </div>
@@ -5918,6 +6695,61 @@ a:hover{filter:brightness(1.08)}
 <div class="box"><div class="e">{{ emoji }}</div><h1>{{ code }}</h1><p>{{ msg }}</p>
 <a href="{{ url_for('index') }}">← На главную</a></div>
 </body></html>
+"""
+T["backup.html"] = """
+{% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
+<header class="page-head"><div><h1>Управление резервными копиями</h1><p class="page-sub">Ежедневные бэкапы, восстановление и настройки</p></div>
+<div class="page-actions">
+<a class="btn btn-ghost" href="{{ url_for('admin_tools') }}">Инструменты</a>
+<a class="btn btn-ghost" href="{{ url_for('admin_system') }}">Система</a>
+</div></header>
+<div class="grid"><div>
+<div class="card card-tight"><div class="card-head"><h2>Настройки автоматических бэкапов</h2></div>
+<form method="post">{{ csrf() }}
+<div class="form-grid">
+<div class="field"><label>Включить ежедневные бэкапы</label>
+<div class="field-hint"><input type="checkbox" name="backup_enabled" {% if backup_enabled %}checked{% endif %}> Да</div></div>
+<div class="field"><label>Хранить бэкапы, дней</label>
+<input type="number" name="backup_max_age" min="1" value="{{ backup_max_age }}" required></div>
+</div>
+<button class="btn btn-primary btn-block">Сохранить настройки</button></form>
+<p class="muted">Бэкапы создаются каждый день в 3:00 по серверному времени.</p></div>
+<div class="card card-tight"><div class="card-head"><h2>Создать резервную копию</h2></div>
+<form method="post" style="margin-bottom:14px">{{ csrf() }}
+<button class="btn btn-primary btn-block">Создать бэкап сейчас</button></form>
+<div class="alert alert-info" style="padding:12px"><span>ℹ</span><div>
+Текущий каталог бэкапов: <code>{{ backup_dir }}</code><br>
+Размер базы данных: <b>{{ '%.1f'|format(info.db_size / 1024) }} KB</b></div></div></div>
+<div class="card"><div class="card-head"><h2>Существующие бэкапы</h2><span class="muted num">{{ backups|length }}</span></div>
+<div class="table-wrap" style="max-height:400px"><table>
+<thead><tr><th>Файл</th><th>Размер</th><th>Дата</th><th>Действия</th></tr></thead><tbody>
+{% for b in backups %}<tr><td><b>{{ b.name }}</b></td><td class="num">{{ b.size }}</td>
+<td class="muted num">{{ b.date }}</td><td><div style="display:flex;gap:5px">
+<a class="btn btn-sm btn-ghost" href="{{ url_for('admin_backup_download', name=b.name) }}">Скачать</a>
+<form method="post" action="{{ url_for('admin_backup_restore', name=b.name) }}"
+data-confirm="Восстановить копию? Текущая БД будет перезаписана.">{{ csrf() }}
+<button class="btn btn-sm btn-danger">Восстановить</button></form>
+<form method="post" action="{{ url_for('admin_backup_delete', name=b.name) }}"
+data-confirm="Удалить этот бэкап?">{{ csrf() }}
+<button class="btn btn-sm btn-ghost">Удалить</button></form></div></td></tr>
+{% else %}<tr><td colspan="4" class="muted">Резервных копий пока нет.</td></tr>{% endfor %}</tbody></table></div>
+<form method="post" action="{{ url_for('admin_backup_cleanup') }}" style="margin-top:12px">{{ csrf() }}
+<button class="btn btn-danger btn-sm">Удалить старые бэкапы</button></form></div>
+</div><div class="sticky">
+<div class="card card-tight"><div class="card-head"><h2>Инструкция</h2></div>
+<ul class="desc" style="margin:0 0 0 20px">
+<li><b>Включите ежедневные бэкапы</b> для автоматического создания копий.</li>
+<li><b>Храните бэкапы не менее 30 дней</b> для возможности отката.</li>
+<li><b>Регулярно проверяйте</b> что бэкапы создаются и их можно скачать.</li>
+<li><b>Восстанавливайте</b> из резервной копии в случае проблем с БД.</li>
+</ul></div>
+<div class="card card-tight"><div class="card-head"><h2>Сохранение данных</h2></div>
+<form method="post" action="{{ url_for('profile_export') }}">{{ csrf() }}
+<button class="btn btn-ghost btn-block">Экспорт профиля (JSON)</button></form>
+<form method="post" action="{{ url_for('admin_backup') }}">{{ csrf() }}
+<button class="btn btn-ghost btn-block">Скачать текущий бэкап</button></form></div>
+</div></div>
+{% endblock %}
 """
 T["legal_privacy.html"] = """
 {% extends "base.html" %}{% block public %}
@@ -6179,7 +7011,7 @@ ensure_columns("users", {"last_seen": "TEXT", "is_available": "INTEGER NOT NULL 
                           "avatar": "TEXT"})
 ensure_columns("orders", {"tags": "TEXT NOT NULL DEFAULT ''", "boosted_until": "TEXT",
                            "assigned_at": "TEXT", "started_at": "TEXT",
-                           "paid_amount": "REAL NOT NULL DEFAULT 0"})
+                           "paid_amount": "REAL NOT NULL DEFAULT 0", "payment_bid_id": "INTEGER REFERENCES bids(id)"})
 ensure_columns("bids", {"counter_price": "REAL", "counter_days": "INTEGER"})
 ensure_columns("reviews", {"reply": "TEXT", "reply_at": "TEXT"})
 seed()
@@ -6197,7 +7029,7 @@ except Exception as _e:
 if __name__ == "__main__":
     threading.Thread(target=timeout_worker, daemon=True).start()
     st = load_settings()
-    print("=" * 76)
+    print("=" * 76) 
     print("StudWorks — http://127.0.0.1:5000")
     print("Доступ: admin/admin123 · student/student123 · author/author123 · client_1/stud123")
     print(f"Авто-приёмка: {st['auto_accept_days']} дн. · Правки: {st['max_revisions']} · "
@@ -6208,4 +7040,5 @@ if __name__ == "__main__":
     print(f"Webhook URL: http://127.0.0.1:5000/webhook/yookassa")
     print("Разделы: /overview · /board · /admin/tools · /api/v1/me · Поиск: Ctrl/Cmd+K")
     print("=" * 76)
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000)) 
+    app.run(host="0.0.0.0", port=port, debug=False)

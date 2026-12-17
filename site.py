@@ -4663,6 +4663,20 @@ body.nav-open .scrim{display:block}
 .cmd-hint{min-width:0}.cmd-hint span{display:none}
 }
 @media(max-width:640px){.content{padding:16px}.topbar{padding:0 16px}.kpi-value{font-size:25px}h1{font-size:25px}}
+@media(max-width:768px){
+.app{flex-direction:column}.main{margin-left:0;width:100%;overflow-x:hidden}
+.sidebar{position:fixed;left:-100%;top:0;height:100vh;width:280px;transition:left .3s ease;overflow-y:auto}
+.sidebar.active{left:0}.scrim.active{display:block}
+.burger{display:grid;place-items:center}
+.topbar{position:sticky;top:0;width:100%;margin-left:0}
+.content{padding:16px;overflow-x:hidden}
+.card{border-radius:12px}
+.cmd-hint{min-width:0}.cmd-hint span{display:none}
+.row-main{width:100%}.row-side{width:100%;text-align:left;margin-top:8px}
+.row-link{display:block}
+.kpi{padding:12px}.kpi-value{font-size:22px}
+.grid,.grid-eq{grid-template-columns:1fr!important}
+}
 @media print{.sidebar,.topbar,.toasts,.fab,.cmdk,.announce,.noprint,.scrim{display:none!important}
 .main{margin:0}.content{padding:0;max-width:100%}body{background:#fff}.card{box-shadow:none;border-color:#ddd}}
 .mk{--mk-max:1220px}
