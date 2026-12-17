@@ -4676,6 +4676,21 @@ body.nav-open .scrim{display:block}
 .row-link{display:block}
 .kpi{padding:12px}.kpi-value{font-size:22px}
 .grid,.grid-eq{grid-template-columns:1fr!important}
+.page-head{flex-direction:column;gap:12px}
+.page-head h1{font-size:22px}
+.page-actions{width:100%;flex-wrap:wrap;justify-content:flex-start;gap:8px}
+.page-actions .btn{flex:1;min-width:120px}
+.stepper ol{flex-wrap:wrap;gap:12px}
+.stepper .tl-step{flex:1 1 30%}
+.tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.tabs button{scroll-snap-align:start;min-width:120px;font-size:14px}
+.kpi-grid{grid-template-columns:1fr!important}
+.kpi-grid .card{margin-bottom:12px}
+.kpi-grid h4{font-size:15px}
+.kpi-grid .num{font-size:20px}
+.card-tight .btn-sm{padding:8px 12px;font-size:14px}
+.kanban{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.kcol{min-width:240px}
 }
 @media print{.sidebar,.topbar,.toasts,.fab,.cmdk,.announce,.noprint,.scrim{display:none!important}
 .main{margin:0}.content{padding:0;max-width:100%}body{background:#fff}.card{box-shadow:none;border-color:#ddd}}
