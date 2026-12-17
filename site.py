@@ -4676,21 +4676,42 @@ body.nav-open .scrim{display:block}
 .row-link{display:block}
 .kpi{padding:12px}.kpi-value{font-size:22px}
 .grid,.grid-eq{grid-template-columns:1fr!important}
-.page-head{flex-direction:column;gap:12px}
-.page-head h1{font-size:22px}
-.page-actions{width:100%;flex-wrap:wrap;justify-content:flex-start;gap:8px}
-.page-actions .btn{flex:1;min-width:120px}
-.stepper ol{flex-wrap:wrap;gap:12px}
-.stepper .tl-step{flex:1 1 30%}
-.tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
-.tabs button{scroll-snap-align:start;min-width:120px;font-size:14px}
-.kpi-grid{grid-template-columns:1fr!important}
-.kpi-grid .card{margin-bottom:12px}
-.kpi-grid h4{font-size:15px}
-.kpi-grid .num{font-size:20px}
-.card-tight .btn-sm{padding:8px 12px;font-size:14px}
-.kanban{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.kcol{min-width:240px}
+}
+@media(max-width:480px){
+.page-head{flex-direction:column;gap:12px;align-items:flex-start}
+.page-head h1{font-size:20px;line-height:1.3}
+.page-sub{font-size:14px}
+.page-actions{width:100%;flex-direction:column;gap:8px}
+.page-actions .btn{width:100%;justify-content:center}
+.stepper ol{flex-wrap:wrap;gap:8px;padding:0}
+.stepper .tl-step{flex:1 1 45%;font-size:13px}
+.stepper .tl-dot{width:24px;height:24px;font-size:12px}
+.tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+.tabs button{scroll-snap-align:start;min-width:100px;max-width:120px;font-size:13px;padding:10px 12px;white-space:nowrap}
+.kpi-grid{grid-template-columns:1fr!important;gap:12px}
+.kpi-grid .card{margin-bottom:0;padding:14px}
+.kpi-grid h4{font-size:14px;margin-bottom:4px}
+.kpi-grid .num{font-size:18px}
+.card-tight{padding:14px}
+.card-tight .btn-sm{padding:8px 10px;font-size:13px}
+.card-head{flex-direction:column;gap:10px;align-items:flex-start}
+.card-head h2{font-size:17px}
+.btn-block{width:100%}
+.form-grid{grid-template-columns:1fr}
+.field input,.field textarea,.field select{font-size:16px}
+.kanban{flex-direction:column;gap:12px;overflow-x:visible}
+.kcol{min-width:100%;width:100%}
+.kcard{padding:12px}
+.auth-wrap{grid-template-columns:1fr}
+.auth-side{display:none}
+.auth-main{padding:24px 16px}
+.auth-card h1{font-size:24px}
+.mk-nav-in{padding:0 16px}
+.mk-hero{padding:40px 16px}
+.mk-hero h1{font-size:26px}
+.mk-hero p{font-size:15px}
+.mk-features{grid-template-columns:1fr;padding:24px 16px}
+.mk-footer{padding:24px 16px}
 }
 @media print{.sidebar,.topbar,.toasts,.fab,.cmdk,.announce,.noprint,.scrim{display:none!important}
 .main{margin:0}.content{padding:0;max-width:100%}body{background:#fff}.card{box-shadow:none;border-color:#ddd}}
