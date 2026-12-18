@@ -4662,57 +4662,51 @@ body.nav-open .scrim{display:block}
 .burger{display:grid;place-items:center}
 .cmd-hint{min-width:0}.cmd-hint span{display:none}
 }
-@media(max-width:640px){.content{padding:16px}.topbar{padding:0 16px}.kpi-value{font-size:25px}h1{font-size:25px}}
+/* === MOBILE PHONES (380-768px) === */
 @media(max-width:768px){
 .app{flex-direction:column}.main{margin-left:0;width:100%;overflow-x:hidden}
-.sidebar{position:fixed;left:-100%;top:0;height:100vh;width:280px;transition:left .3s ease;overflow-y:auto}
+.sidebar{position:fixed;left:-100%;top:0;height:100vh;width:280px;transition:left .3s ease;z-index:100;overflow-y:auto}
 .sidebar.active{left:0}.scrim.active{display:block}
 .burger{display:grid;place-items:center}
-.topbar{position:sticky;top:0;width:100%;margin-left:0}
-.content{padding:16px;overflow-x:hidden}
-.card{border-radius:12px}
+.topbar{padding:0 12px}
+.content{padding:12px;overflow-x:hidden}
+.card{border-radius:10px;margin-bottom:10px;padding:14px}
 .cmd-hint{min-width:0}.cmd-hint span{display:none}
-.row-main{width:100%}.row-side{width:100%;text-align:left;margin-top:8px}
-.row-link{display:block}
-.kpi{padding:12px}.kpi-value{font-size:22px}
-.grid,.grid-eq{grid-template-columns:1fr!important}
+.row-link{flex-direction:column;align-items:stretch}
+.row-side{align-items:flex-start;text-align:left;margin-top:8px}
+.kpi{padding:12px}.kpi-value{font-size:20px}
+.grid,.grid-eq{grid-template-columns:1fr!important;gap:12px}
 }
 @media(max-width:480px){
-.page-head{flex-direction:column;gap:12px;align-items:flex-start}
-.page-head h1{font-size:20px;line-height:1.3}
-.page-sub{font-size:14px}
-.page-actions{width:100%;flex-direction:column;gap:8px}
-.page-actions .btn{width:100%;justify-content:center}
-.stepper ol{flex-wrap:wrap;gap:8px;padding:0}
-.stepper .tl-step{flex:1 1 45%;font-size:13px}
-.stepper .tl-dot{width:24px;height:24px;font-size:12px}
-.tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:4px}
-.tabs button{scroll-snap-align:start;min-width:100px;max-width:120px;font-size:13px;padding:10px 12px;white-space:nowrap}
-.kpi-grid{grid-template-columns:1fr!important;gap:12px}
-.kpi-grid .card{margin-bottom:0;padding:14px}
-.kpi-grid h4{font-size:14px;margin-bottom:4px}
-.kpi-grid .num{font-size:18px}
-.card-tight{padding:14px}
-.card-tight .btn-sm{padding:8px 10px;font-size:13px}
-.card-head{flex-direction:column;gap:10px;align-items:flex-start}
-.card-head h2{font-size:17px}
-.btn-block{width:100%}
-.form-grid{grid-template-columns:1fr}
+.page-head{flex-direction:column;gap:8px}
+.page-head h1{font-size:18px}
+.page-actions{flex-direction:column;gap:6px}
+.page-actions .btn{width:100%}
+.tabs{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.tabs button{scroll-snap-align:start;min-width:85px;font-size:12px}
+.kpi-grid{grid-template-columns:1fr!important;gap:10px}
+.card-head{flex-direction:column;gap:8px}
+.card-head h2{font-size:15px}
+.btn-sm{padding:6px 10px;font-size:12px}
 .field input,.field textarea,.field select{font-size:16px}
-.kanban{flex-direction:column;gap:12px;overflow-x:visible}
+.kanban{flex-direction:column;gap:8px}
 .kcol{min-width:100%;width:100%}
-.kcard{padding:12px}
-.auth-wrap{grid-template-columns:1fr}
-.auth-side{display:none}
-.auth-main{padding:24px 16px}
-.auth-card h1{font-size:24px}
-.mk-nav-in{padding:0 16px}
-.mk-hero{padding:40px 16px}
-.mk-hero h1{font-size:26px}
-.mk-hero p{font-size:15px}
-.mk-features{grid-template-columns:1fr;padding:24px 16px}
-.mk-footer{padding:24px 16px}
+.auth-wrap{grid-template-columns:1fr}.auth-side{display:none}
+.auth-main{padding:20px 12px}
+.auth-card h1{font-size:22px}
+.mk-nav{height:56px}.mk-nav-in{padding:0 12px}
+.mk-hero{padding:60px 12px 30px}
+.mk-hero h1{font-size:24px}
+.mk-hero p{font-size:14px}
+.mk-features{grid-template-columns:1fr}
+.mk-accounts{grid-template-columns:1fr}
+.order-card{max-width:100%}
+h1{font-size:19px}h2{font-size:16px}h3{font-size:14px}
+.stepper ol{flex-wrap:wrap;gap:4px}
+.stepper .tl-step{flex:1 1 45%;font-size:11px}
+.stepper .tl-dot{width:20px;height:20px;font-size:10px}
 }
+@media(max-width:640px){.content{padding:12px}.topbar{padding:0 12px}}
 @media print{.sidebar,.topbar,.toasts,.fab,.cmdk,.announce,.noprint,.scrim{display:none!important}
 .main{margin:0}.content{padding:0;max-width:100%}body{background:#fff}.card{box-shadow:none;border-color:#ddd}}
 .mk{--mk-max:1220px}
