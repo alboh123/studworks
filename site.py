@@ -6012,12 +6012,12 @@ T["authors.html"] = """
 T["profile.html"] = """
 {% extends "base.html" %}{% import "macros.html" as m with context %}
 {% block title %}{{ u.name }} — профиль исполнителя StudWorks{% endblock %}
-{% block meta_description %}{{ u.name }} — исполнитель на StudWorks. Рейтинг {{ rating|round(1) }}, выполнено {{ done }} работ. {{ u.specialization }}{% endblock %}
+{% block meta_description %}{{ u.name }} — исполнитель на StudWorks. Рейтинг {{ rating|round(1) if rating else 'нет отзывов' }}, выполнено {{ done }} работ. {{ u.specialization }}{% endblock %}
 {% block meta_keywords %}{{ u.name }}, исполнитель курсовых, автор дипломов{% if u.specialization %}, {{ u.specialization }}{% endif %}{% endblock %}
 {% block og_title %}{{ u.name }} — исполнитель StudWorks{% endblock %}
-{% block og_description %}Рейтинг {{ rating|round(1) }}, {{ done }} выполненных работ.{% endblock %}
+{% block og_description %}{{ rating|round(1) if rating else 'нет отзывов' }}, {{ done }} выполненных работ.{% endblock %}
 {% block structured_data %}
-{% if u.role == 'executor' %}
+{% if u.role == 'executor' and rating %}
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -6028,7 +6028,7 @@ T["profile.html"] = """
   "aggregateRating": {
     "@type": "AggregateRating",
     "ratingValue": "{{ rating|round(1) }}",
-    "reviewCount": "{{ reviews_count }}"
+    "reviewCount": "{{ cnt }}"
   }
 }
 </script>
