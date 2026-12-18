@@ -4777,7 +4777,59 @@ color:#ccd7e8;padding:60px;display:flex;flex-direction:column;justify-content:ce
 .auth-list li{display:flex;gap:13px;align-items:flex-start;padding:11px 0;font-size:16px;color:#ccd7e8}
 .auth-list .tick{width:22px;height:22px;border-radius:50%;background:rgba(45,212,191,.2);color:#5eead4;display:grid;place-items:center;font-size:11px;flex:none;margin-top:2px}
 .auth-main{display:flex;align-items:center;justify-content:center;padding:48px 24px;background:var(--bg)}
-.auth-card{width:min(460px,100%)}\n.auth-card h1{font-size:30px;margin-bottom:8px}\n.auth-card>.muted{margin-bottom:26px;font-size:16px}
+.auth-card{width:min(460px,100%)}
+.auth-card h1{font-size:30px;margin-bottom:8px}
+.auth-card>.muted{margin-bottom:26px;font-size:16px}
+/* === MOBILE ADAPTATION (phones 5-7 inches) === */
+@media(max-width:480px){
+html,body{overflow-x:hidden;max-width:100vw}
+.app{flex-direction:column}.main{margin-left:0;width:100%;overflow-x:hidden}
+.sidebar{position:fixed;left:-100%;top:0;height:100vh;width:280px;transition:left .3s ease;z-index:100;overflow-y:auto}
+.sidebar.active{left:0}.scrim.active{display:block!important}
+.burger{display:grid;place-items:center}
+.topbar{padding:0 12px}.crumbs{font-size:13px;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.content{padding:12px;overflow-x:hidden}
+.card{border-radius:10px;margin-bottom:10px;padding:14px}
+.page-head{flex-direction:column;gap:8px;align-items:stretch}
+.page-head h1{font-size:18px;line-height:1.3}
+.page-sub{font-size:12px}
+.page-actions{flex-direction:column;gap:6px;width:100%}
+.page-actions .btn{width:100%;justify-content:center}
+.kpi-grid,.grid,.grid-eq{grid-template-columns:1fr!important;gap:10px}
+.kpi{padding:12px}.kpi-value{font-size:20px}.kpi-label{font-size:11px}
+.row-link{flex-direction:column;align-items:stretch;padding:12px}
+.row-side{align-items:flex-start;text-align:left;margin-top:8px}
+.row-title{font-size:15px}.row-money{font-size:15px}
+.tabs{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;gap:2px;padding-bottom:4px}
+.tabs button{scroll-snap-align:start;min-width:85px;max-width:100px;font-size:12px;padding:8px 8px;white-space:nowrap}
+.card-head{flex-direction:column;gap:8px;align-items:flex-start}
+.card-head h2,.card-head h3{font-size:15px}
+.btn{padding:9px 14px;font-size:14px}.btn-sm{padding:6px 10px;font-size:12px}
+.field input,.field textarea,.field select{font-size:16px}
+.form-grid{grid-template-columns:1fr}
+.filters{flex-direction:column;gap:8px}
+.filters>div{min-width:100%}
+table{font-size:13px}.table-wrap{max-height:50vh}
+.kanban{flex-direction:column;gap:8px}
+.kcol{width:100%;min-width:100%}
+.auth-wrap{grid-template-columns:1fr}.auth-side{display:none}
+.auth-main{padding:20px 12px}
+.auth-card h1{font-size:22px}
+.mk-nav{height:60px}.mk-nav-in{padding:0 12px}
+.mk-hero{padding:80px 12px 40px}
+.mk-hero h1{font-size:24px;line-height:1.2}
+.mk-hero p{font-size:14px}
+.mk-actions{flex-direction:column;gap:8px}
+.mk-stats{flex-direction:column;gap:16px}
+.mk-features{grid-template-columns:1fr;padding:20px 12px}
+.mk-accounts{grid-template-columns:1fr}
+.order-card{max-width:100%}
+.order-stats{grid-template-columns:1fr}
+h1{font-size:20px}h2{font-size:17px}h3{font-size:15px}
+.stepper ol{flex-wrap:wrap;gap:4px}
+.stepper .tl-step{flex:1 1 45%;font-size:11px;padding:6px 4px}
+.stepper .tl-dot{width:20px;height:20px;font-size:10px}
+}
 </style>
 <!-- JSON-LD Structured Data -->
 <script type="application/ld+json">
