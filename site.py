@@ -347,7 +347,7 @@ def init_db():
         role TEXT NOT NULL CHECK(role IN ('customer','executor','admin')),
         balance REAL NOT NULL DEFAULT 0, held REAL NOT NULL DEFAULT 0,
         bio TEXT NOT NULL DEFAULT '', specialization TEXT NOT NULL DEFAULT '',
-        is_blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        lang TEXT NOT NULL DEFAULT 'ru', is_blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS login_failures(
         id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 1, last_attempt TEXT NOT NULL,
@@ -2299,7 +2299,6 @@ def set_lang(lang):
         lang = DEFAULT_LANG
     if g.user:
         ex("UPDATE users SET theme=? WHERE id=?", (lang, g.user["id"]))
-        g.user["lang"] = lang
     else:
         session["lang"] = lang
     return redirect(request.referrer or url_for("index"))
