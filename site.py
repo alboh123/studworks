@@ -161,7 +161,8 @@ TRANSLATIONS = {
 def _(text, lang=None):
     """Translation function."""
     if lang is None and g.user:
-        lang = g.user.get("lang", DEFAULT_LANG)
+        user_lang = g.user["lang"] if "lang" in g.user.keys() else None
+        lang = user_lang or DEFAULT_LANG
     elif lang is None:
         lang = DEFAULT_LANG
     if lang not in TRANSLATIONS:
