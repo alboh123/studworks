@@ -56,6 +56,10 @@ if not YOOKASSA_SECRET_KEY:
     YOOKASSA_AVAILABLE = False
 YOOKASSA_WEBHOOK_SECRET = os.environ.get("YOOKASSA_WEBHOOK_SECRET", "studworks-webhook")
 
+# === TELEGRAM CONFIGURATION ===
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+
 # === BACKUP CONFIGURATION ===
 BACKUP_ENABLED = os.environ.get("BACKUP_ENABLED", "true").lower() in ("true", "1", "yes")
 BACKUP_DIR = os.environ.get("BACKUP_DIR", os.path.join(BASE_DIR, "backups"))
@@ -864,6 +868,31 @@ def notify(uid, text, link=None, cat=None):
 def notify_admins(text, link=None):
     for a in q("SELECT id FROM users WHERE role='admin'"):
         notify(a["id"], text, link)
+    # Отправить в Telegram если настроен
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+        try:
+            send_telegram_notify(text, link)
+        except Exception as e:
+            app.logger.error(f"Telegram notify failed: {e}")
+
+def send_telegram_notify(text, link=None):
+    """Отправка уведомления в Telegram."""
+    import urllib.request
+    import json
+    
+    message = text
+    if link:
+        message += f"\n\n{link}"
+    
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    data = json.dumps({
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": message,
+        "parse_mode": "HTML"
+    }).encode("utf-8")
+    
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=5)
 
 def tx(uid, amount, kind, oid=None, note=""):
     ex("INSERT INTO transactions(user_id,amount,kind,order_id,note,created_at) VALUES(?,?,?,?,?,?)",
@@ -2130,6 +2159,10 @@ def register():
                 flash("Регистрация с реферальным бонусом.", "success")
             else:
                 flash("Аккаунт создан. Добро пожаловать.", "success")
+            
+            # Уведомить администраторов о новом пользователе
+            notify_admins(f"Новый пользователь: {name} ({login_})", url_for("profile", uid=uid, _external=True))
+            
             rate_limit_reset(client_ip, "register")
             session["uid"] = uid
             return redirect(url_for("index"))
@@ -2530,6 +2563,10 @@ def order_new():
             log_event(oid, g.user["id"], "Создание заявки (Заказчик).", None, "bidding")
             if save_upload("file", oid, g.user["id"], "task"):
                 log_event(oid, g.user["id"], "Прикреплён файл с заданием.")
+            
+            # Уведомить администраторов о новом заказе
+            notify_admins(f"Новый заказ #{oid}: {title}", url_for("order_detail", oid=oid, _external=True))
+            
             tname = request.form.get("template_name", "").strip()
             if request.form.get("save_template") and tname:
                 ex("""INSERT INTO user_templates(user_id,name,title,work_type,subject,description,budget,tags,created_at)
