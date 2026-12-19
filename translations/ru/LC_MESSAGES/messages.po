@@ -1,0 +1,88 @@
+# Russian translations for StudWorks
+msgid ""
+msgstr ""
+"Project-Id-Version: StudWorks 1.0\n"
+"PO-Revision-Date: 2026-12-18\n"
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "StudWorks"
+msgstr "StudWorks"
+
+msgid "Login"
+msgstr "Вход"
+
+msgid "Register"
+msgstr "Регистрация"
+
+msgid "Logout"
+msgstr "Выход"
+
+msgid "Dashboard"
+msgstr "Панель"
+
+msgid "Orders"
+msgstr "Заказы"
+
+msgid "Board"
+msgstr "Доска"
+
+msgid "Messages"
+msgstr "Сообщения"
+
+msgid "Finance"
+msgstr "Финансы"
+
+msgid "Profile"
+msgstr "Профиль"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Russian"
+msgstr "Русский"
+
+msgid "English"
+msgstr "Английский"
+
+msgid "Your balance"
+msgstr "Ваш баланс"
+
+msgid "Held"
+msgstr "Заморожено"
+
+msgid "Transactions"
+msgstr "Транзакции"
+
+msgid "Services"
+msgstr "Услуги"
+
+msgid "Notifications"
+msgstr "Уведомления"
+
+msgid "Back to main"
+msgstr "На главную"
+
+msgid "Create order"
+msgstr "Создать заказ"
+
+msgid "Find work"
+msgstr "Найти работу"
+
+msgid "My orders"
+msgstr "Мои заказы"
+
+msgid "My services"
+msgstr "Мои услуги"
+
+msgid "My portfolio"
+msgstr "Мое портфолио"
+
+msgid "Log out"
+msgstr "Выйти"
+
+msgid "Welcome to StudWorks"
+msgstr "Добро пожаловать в StudWorks"

@@ -56,6 +56,10 @@ if not YOOKASSA_SECRET_KEY:
     YOOKASSA_AVAILABLE = False
 YOOKASSA_WEBHOOK_SECRET = os.environ.get("YOOKASSA_WEBHOOK_SECRET", "studworks-webhook")
 
+# === TRANSLATIONS ===
+LANGUAGES = {"ru": "Русский", "en": "English"}
+DEFAULT_LANG = os.environ.get("DEFAULT_LANG", "ru")
+
 # === TELEGRAM CONFIGURATION ===
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -82,6 +86,87 @@ PRESETS = {
     "zadachi": ("Решение задач", "Подробные решения с формулами и пояснениями."),
 }
 ROLES = {"customer": "Заказчик", "executor": "Исполнитель", "admin": "Администратор"}
+LANG_KEYS = {"ru": "ru", "en": "en"}
+
+# Translation dictionaries
+TRANSLATIONS = {
+    "ru": {
+        "StudWorks": "StudWorks",
+        "Login": "Вход",
+        "Register": "Регистрация",
+        "Logout": "Выход",
+        "Dashboard": "Панель",
+        "Orders": "Заказы",
+        "Board": "Доска",
+        "Messages": "Сообщения",
+        "Finance": "Финансы",
+        "Profile": "Профиль",
+        "Settings": "Настройки",
+        "Language": "Язык",
+        "Russian": "Русский",
+        "English": "Английский",
+        "Your balance": "Ваш баланс",
+        "Held": "Заморожено",
+        "Transactions": "Транзакции",
+        "Services": "Услуги",
+        "Notifications": "Уведомления",
+        "Back to main": "На главную",
+        "Create order": "Создать заказ",
+        "Find work": "Найти работу",
+        "My orders": "Мои заказы",
+        "My services": "Мои услуги",
+        "My portfolio": "Мое портфолио",
+        "My tests": "Мои тесты",
+        "Log out": "Выйти",
+        "Welcome to StudWorks": "Добро пожаловать в StudWorks",
+        "Professional academic works platform": "Платформа профессиональных академических работ",
+        "New order": "Новый заказ",
+        "New user": "Новый пользователь",
+    },
+    "en": {
+        "StudWorks": "StudWorks",
+        "Login": "Login",
+        "Register": "Register",
+        "Logout": "Logout",
+        "Dashboard": "Dashboard",
+        "Orders": "Orders",
+        "Board": "Board",
+        "Messages": "Messages",
+        "Finance": "Finance",
+        "Profile": "Profile",
+        "Settings": "Settings",
+        "Language": "Language",
+        "Russian": "Russian",
+        "English": "English",
+        "Your balance": "Your balance",
+        "Held": "Held",
+        "Transactions": "Transactions",
+        "Services": "Services",
+        "Notifications": "Notifications",
+        "Back to main": "Back to main",
+        "Create order": "Create order",
+        "Find work": "Find work",
+        "My orders": "My orders",
+        "My services": "My services",
+        "My portfolio": "My portfolio",
+        "My tests": "My tests",
+        "Log out": "Log out",
+        "Welcome to StudWorks": "Welcome to StudWorks",
+        "Professional academic works platform": "Professional academic works platform",
+        "New order": "New order",
+        "New user": "New user",
+    }
+}
+
+def _(text, lang=None):
+    """Translation function."""
+    if lang is None and g.user:
+        lang = g.user.get("lang", DEFAULT_LANG)
+    elif lang is None:
+        lang = DEFAULT_LANG
+    if lang not in TRANSLATIONS:
+        lang = DEFAULT_LANG
+    return TRANSLATIONS[lang].get(text, text)
 STATES = {
     "bidding":         {"label": "Сбор ставок",             "hint": "Исполнители делают ставки. Средства не заблокированы.", "icon": "📥"},
     "assigned":        {"label": "Назначена исполнителю",   "hint": "Ставка принята. Средства заказчика заморожены (Hold).", "icon": "🤝"},
@@ -2205,6 +2290,18 @@ def login():
 def logout():
     session.pop("uid", None)
     return redirect(url_for("index"))
+
+@app.route("/set-lang/<lang>")
+def set_lang(lang):
+    """Set user language."""
+    if lang not in LANGUAGES:
+        lang = DEFAULT_LANG
+    if g.user:
+        ex("UPDATE users SET theme=? WHERE id=?", (lang, g.user["id"]))
+        g.user["lang"] = lang
+    else:
+        session["lang"] = lang
+    return redirect(request.referrer or url_for("index"))
 
 @app.route("/settings", methods=["GET", "POST"])
 @login_required
@@ -4937,6 +5034,14 @@ h1{font-size:20px}h2{font-size:17px}h3{font-size:15px}
 </div>
 </nav>
 <div class="side-foot">
+<div style="padding:10px 12px">
+<label style="display:block;font-size:12.5px;color:var(--nav-muted);margin-bottom:6px">{{ _("Язык") }}</label>
+<select id="langSelect" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--nav-2);color:var(--nav-ink);font-size:14px">
+{% for code, name in LANGUAGES.items() %}
+<option value="{{ code }}" {{ 'selected' if g.user.lang == code or (not g.user and session.get('lang') == code) }}>{{ name }}</option>
+{% endfor %}
+</select>
+</div>
 <a class="side-user" href="{{ url_for('profile_own') }}">
 {{ m.avatar(g.user, 38) }}
 <span><b>{{ g.user.name }}</b><span>{{ ROLES[g.user.role] }}</span></span>
@@ -5110,6 +5215,9 @@ if(location.pathname==='/kb'){var arr=[];try{arr=JSON.parse(localStorage.getItem
 if(arr.length){var d=document.createElement('div');d.className='card card-tight';
 d.innerHTML='<div class="card-head"><h2>Мои закладки</h2></div>'+arr.map(function(id){return '<a class="chip" href="/kb/'+id+'">Статья #'+id+'</a>'}).join('');
 var main=document.querySelector('.content');if(main)main.insertBefore(d,main.firstChild.nextSibling);}}
+// Language switcher
+var langSelect=document.getElementById('langSelect');
+if(langSelect){langSelect.addEventListener('change',function(){window.location.href='/set-lang/'+this.value;});}
 })();
 </script>
 </body></html>

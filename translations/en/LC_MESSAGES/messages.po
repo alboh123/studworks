@@ -1,0 +1,88 @@
+# English translations for StudWorks
+msgid ""
+msgstr ""
+"Project-Id-Version: StudWorks 1.0\n"
+"PO-Revision-Date: 2026-12-18\n"
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "StudWorks"
+msgstr "StudWorks"
+
+msgid "Login"
+msgstr "Login"
+
+msgid "Register"
+msgstr "Register"
+
+msgid "Logout"
+msgstr "Logout"
+
+msgid "Dashboard"
+msgstr "Dashboard"
+
+msgid "Orders"
+msgstr "Orders"
+
+msgid "Board"
+msgstr "Board"
+
+msgid "Messages"
+msgstr "Messages"
+
+msgid "Finance"
+msgstr "Finance"
+
+msgid "Profile"
+msgstr "Profile"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Language"
+msgstr "Language"
+
+msgid "Russian"
+msgstr "Russian"
+
+msgid "English"
+msgstr "English"
+
+msgid "Your balance"
+msgstr "Your balance"
+
+msgid "Held"
+msgstr "Held"
+
+msgid "Transactions"
+msgstr "Transactions"
+
+msgid "Services"
+msgstr "Services"
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Back to main"
+msgstr "Back to main"
+
+msgid "Create order"
+msgstr "Create order"
+
+msgid "Find work"
+msgstr "Find work"
+
+msgid "My orders"
+msgstr "My orders"
+
+msgid "My services"
+msgstr "My services"
+
+msgid "My portfolio"
+msgstr "My portfolio"
+
+msgid "Log out"
+msgstr "Log out"
+
+msgid "Welcome to StudWorks"
+msgstr "Welcome to StudWorks"
