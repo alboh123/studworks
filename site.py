@@ -1660,7 +1660,7 @@ app.jinja_env.globals.update(ROLES=ROLES, STATES=STATES, KINDS=KINDS, TX_KINDS=T
                              level_of=level_of, online_of=online_of, achievements_of=achievements_of,
                              is_boosted=is_boosted, onboarding=onboarding, prefs_of=prefs_of,
                              response_time=response_time, team_of=team_of,
-                             YOOKASSA_AVAILABLE=YOOKASSA_AVAILABLE)
+                             YOOKASSA_AVAILABLE=YOOKASSA_AVAILABLE, LANGUAGES=LANGUAGES, _=_)
 
 @app.template_global()
 def page_url(p):
