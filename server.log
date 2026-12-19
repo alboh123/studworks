@@ -17,5 +17,21 @@ WARNING: This is a development server. Do not use it in a production deployment.
  * Running on http://127.0.0.1:5000
  * Running on http://192.168.1.134:5000
 Press CTRL+C to quit
-127.0.0.1 - - [19/Dec/2026 21:51:35] "GET /healthz HTTP/1.1" 200 -
-127.0.0.1 - - [19/Dec/2026 21:52:28] "GET /set-lang/en HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:07:14] "GET /healthz HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:07:40] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:07:52] "GET /set-lang/ru HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:07:52] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:08:28] "GET /set-lang/ru HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:08:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:08:40] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:08:58] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:09:15] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:09:32] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:09:46] "GET /set-lang/en HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:09:46] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:10:05] "GET /set-lang/en HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:10:05] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:10:18] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:10:42] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 22:11:14] "GET /set-lang/en HTTP/1.1" 302 -
+127.0.0.1 - - [19/Dec/2026 22:11:14] "GET /login HTTP/1.1" 200 -

@@ -1652,7 +1652,7 @@ def security_headers(resp):
 def inject():
     def csrf():
         return Markup(f'<input type="hidden" name="csrf" value="{ensure_csrf()}">')
-    return {"csrf": csrf, "csrf_token": ensure_csrf}
+    return {"csrf": csrf, "csrf_token": ensure_csrf, "_": _}
 
 app.jinja_env.globals.update(ROLES=ROLES, STATES=STATES, KINDS=KINDS, TX_KINDS=TX_KINDS,
                              WORK_TYPES=WORK_TYPES, WORK_STATES=WORK_STATES, STATE_STEP=STATE_STEP,
@@ -2298,7 +2298,8 @@ def set_lang(lang):
     if lang not in LANGUAGES:
         lang = DEFAULT_LANG
     if g.user:
-        ex("UPDATE users SET theme=? WHERE id=?", (lang, g.user["id"]))
+        ex("UPDATE users SET lang=? WHERE id=?", (lang, g.user["id"]))
+        g.user["lang"] = lang
     else:
         session["lang"] = lang
     return redirect(request.referrer or url_for("index"))
@@ -5058,7 +5059,7 @@ h1{font-size:20px}h2{font-size:17px}h3{font-size:15px}
 <button class="cmd-hint" id="cmdOpen"><span>Поиск по платформе</span><kbd>⌘K</kbd></button>
 <a class="icon-btn" href="{{ url_for('notifications') }}" data-tip="Уведомления" id="bellLink" aria-label="Уведомления">◌<span class="dot-badge" id="bellBadge" style="{{ '' if g.unread else 'display:none' }}">{{ g.unread }}</span></a>
 <button class="icon-btn" id="themeBtn" data-tip="Сменить тему" aria-label="Сменить тему">◐</button>
-<a class="btn btn-sm btn-primary" href="{{ url_for('order_new') if g.user.role == 'customer' else (url_for('service_new_disabled') if g.user.role == 'executor' else url_for('admin_tools')) }}">＋ Создать</a>
+<a class="btn btn-sm btn-primary" href="{{ url_for('order_new') if g.user.role == 'customer' else (url_for('service_new_disabled') if g.user.role == 'executor' else url_for('admin_tools')) }}">＋ {{ _('Создать') }}</a>
 </div>
 </header>
 {% if g.settings.announcement %}<div class="announce">{{ g.settings.announcement }}</div>{% endif %}
@@ -5349,29 +5350,29 @@ T["auth.html"] = """
 </ul>
 </div>
 <div class="auth-main"><div class="auth-card">
-<h1>{{ 'Создание аккаунта' if mode == 'register' else 'Вход в систему' }}</h1>
-<p class="muted">{{ 'Заполните данные для регистрации заказчика' if mode == 'register' else 'Введите учётные данные для продолжения' }}</p>
-{% if ref and mode == 'register' %}<div class="alert alert-info"><span>◈</span><span>Реферальный код <b>{{ ref }}</b>: бонус 100 ₽ после регистрации</span></div>{% endif %}
+<h1>{{ _('Вход в систему') if mode == 'login' else _('Создание аккаунта') }}</h1>
+<p class="muted">{{ _('Введите учётные данные для продолжения') if mode == 'login' else _('Заполните данные для регистрации заказчика') }}</p>
+{% if ref and mode == 'register' %}<div class="alert alert-info"><span>◈</span><span>{{ _('Реферальный код') }} <b>{{ ref }}</b>: {{ _('бонус') }} 100 ₽ {{ _('после регистрации') }}</span></div>{% endif %}
 <form method="post">{{ csrf() }}<input type="hidden" name="ref" value="{{ ref }}">
-<div class="field"><label>Логин</label><input name="login" required minlength="3" autofocus autocomplete="username"></div>
+<div class="field"><label>{{ _('Логин') }}</label><input name="login" required minlength="3" autofocus autocomplete="username"></div>
 {% if mode == 'register' %}
-<div class="field"><label>Отображаемое имя</label><input name="name" required autocomplete="name"></div>
+<div class="field"><label>{{ _('Отображаемое имя') }}</label><input name="name" required autocomplete="name"></div>
 <!-- Роль скрыта, всегда создается customer -->
 {% endif %}
-<div class="field"><label>Пароль</label><input type="password" name="password" required minlength="6"
+<div class="field"><label>{{ _('Пароль') }}</label><input type="password" name="password" required minlength="6"
 autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}"></div>
 {% if mode == 'register' %}
 <div class="field checkline" style="margin:16px 0 20px">
 <input type="checkbox" name="consent" id="consent" required>
-<label for="consent">Я согласен на обработку персональных данных в соответствии с <a href="{{ url_for('privacy') }}" target="_blank">Политикой конфиденциальности</a></label>
+<label for="consent">{{ _('Я согласен на обработку персональных данных в соответствии с') }} <a href="{{ url_for('privacy') }}" target="_blank">{{ _('Политикой конфиденциальности') }}</a></label>
 </div>
 {% endif %}
-<button class="btn btn-primary btn-block">{{ 'Создать аккаунт' if mode == 'register' else 'Войти' }}</button>
+<button class="btn btn-primary btn-block">{{ _('Создать аккаунт') if mode == 'register' else _('Войти') }}</button>
 </form>
 <p class="muted" style="margin-top:16px">
-{% if mode == 'register' %}Уже зарегистрированы? <a href="{{ url_for('login') }}">Войти</a>
-{% else %}Нет аккаунта? <a href="{{ url_for('register') }}">Создать</a>{% endif %}
-· <a href="{{ url_for('index') }}">На главную</a></p>
+{% if mode == 'register' %}{{ _('Уже зарегистрированы?') }} <a href="{{ url_for('login') }}">{{ _('Войти') }}</a>
+{% else %}{{ _('Нет аккаунта?') }} <a href="{{ url_for('register') }}">{{ _('Создать') }}</a>{% endif %}
+· <a href="{{ url_for('index') }}">{{ _('На главную') }}</a></p>
 </div></div>
 </div>
 {% endblock %}
@@ -5379,34 +5380,34 @@ autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}
 T["dashboard.html"] = """
 {% extends "base.html" %}{% import "macros.html" as m with context %}{% block content %}
 {% set ob = onboarding(g.user) %}
-{% if ob %}<div class="card card-tight"><div class="card-head"><h2>Начало работы</h2><span class="muted">{{ ob|length }} шага осталось</span></div>
+{% if ob %}<div class="card card-tight"><div class="card-head"><h2>{{ _('Начало работы') }}</h2><span class="muted">{{ ob|length }} {{ _('шага осталось') }}</span></div>
 {% for ok, label, url in ob %}<div class="check"><span class="muted">○</span><a href="{{ url }}">{{ label }}</a></div>{% endfor %}</div>{% endif %}
 {% if mode == 'customer' %}
-<header class="page-head"><div><h1>Мои заявки</h1><p class="page-sub">Управление заказами, ставками и приёмкой работ</p></div>
-<div class="page-actions"><a class="btn btn-ghost" href="{{ url_for('templates') }}">Шаблоны</a>
-<a class="btn btn-ghost" href="{{ url_for('board_disabled') }}">Доска</a>
-<a class="btn btn-primary" href="{{ url_for('order_new') }}">＋ Новая заявка</a></div></header>
+<header class="page-head"><div><h1>{{ _('Мои заявки') }}</h1><p class="page-sub">{{ _('Управление заказами, ставками и приёмкой работ') }}</p></div>
+<div class="page-actions"><a class="btn btn-ghost" href="{{ url_for('templates') }}">{{ _('Шаблоны') }}</a>
+<a class="btn btn-ghost" href="{{ url_for('board_disabled') }}">{{ _('Доска') }}</a>
+<a class="btn btn-primary" href="{{ url_for('order_new') }}">＋ {{ _('Новая заявка') }}</a></div></header>
 <!-- Расширенные KPI -->
 <div class="kpi-grid">
-{{ m.kpi('В работе', stats_ext.active, 'активных заказов', 'pri') }}
-{{ m.kpi('На проверке', stats_ext.review, 'ожидают приёмки', 'amber') }}
-{{ m.kpi('Завершено', stats_ext.done, 'успешных сделок', 'teal') }}
-{{ m.kpi('Израсходовано', stats.spent|money, 'за всё время', 'violet') }}
+{{ m.kpi(_('В работе'), stats_ext.active, _('активных заказов'), 'pri') }}
+{{ m.kpi(_('На проверке'), stats_ext.review, _('ожидают приёмки'), 'amber') }}
+{{ m.kpi(_('Завершено'), stats_ext.done, _('успешных сделок'), 'teal') }}
+{{ m.kpi(_('Израсходовано'), stats.spent|money, _('за всё время'), 'violet') }}
 </div>
 <!-- Аналитика: График и Диаграмма -->
 <div class="grid-eq" style="margin-bottom:22px">
-<div class="card"><div class="card-head"><h2>Расходы за 14 дней</h2></div>
+<div class="card"><div class="card-head"><h2>{{ _('Расходы за 14 дней') }}</h2></div>
 {{ m.bars(money_series, '#7c3aed') }}
 </div>
-<div class="card"><div class="card-head"><h2>Статусы заявок</h2></div>
+<div class="card"><div class="card-head"><h2>{{ _('Статусы заявок') }}</h2></div>
 {{ m.donut(parts, grad) }}
 </div>
 </div>
 <!-- Фильтры -->
 <div class="card card-tight"><form class="filters" method="get">
-<div><label>Статус заявки</label><select name="state"><option value="">Все статусы</option>
+<div><label>{{ _('Статус заявки') }}</label><select name="state"><option value="">{{ _('Все статусы') }}</option>
 {% for k, s in STATES.items() %}<option value="{{ k }}" {{ 'selected' if request.args.get('state') == k }}>{{ s.label }}</option>{% endfor %}</select></div>
-<div style="flex:0"><button class="btn btn-ghost">Применить</button></div></form></div>
+<div style="flex:0"><button class="btn btn-ghost">{{ _('Применить') }}</button></div></form></div>
 <!-- Статистика по статусам -->
 <div class="card card-tight" style="display:flex;gap:10px;flex-wrap:wrap">
 {% for k, s in STATES.items() %}

@@ -86,3 +86,279 @@ msgstr "Log out"
 
 msgid "Welcome to StudWorks"
 msgstr "Welcome to StudWorks"
+
+msgid "Вход"
+msgstr "Login"
+
+msgid "Регистрация"
+msgstr "Registration"
+
+msgid "Войти"
+msgstr "Login"
+
+msgid "Выйти"
+msgstr "Logout"
+
+msgid "Панель"
+msgstr "Dashboard"
+
+msgid "Заказы"
+msgstr "Orders"
+
+msgid "Доска"
+msgstr "Board"
+
+msgid "Сообщения"
+msgstr "Messages"
+
+msgid "Финансы"
+msgstr "Finance"
+
+msgid "Профиль"
+msgstr "Profile"
+
+msgid "Настройки"
+msgstr "Settings"
+
+msgid "Найти работу"
+msgstr "Find work"
+
+msgid "Создать заказ"
+msgstr "Create order"
+
+msgid "Войти для заказа"
+msgstr "Login to order"
+
+msgid "Уже зарегистрированы?"
+msgstr "Already registered?"
+
+msgid "Нет аккаунта?"
+msgstr "No account?"
+
+msgid "На главную"
+msgstr "Home"
+
+msgid "Все заявки"
+msgstr "All orders"
+
+msgid "Списком"
+msgstr "List"
+
+msgid "Календарь"
+msgstr "Calendar"
+
+msgid "Создание заявки (Заказчик)"
+msgstr "Order creation (Customer)"
+
+msgid "Прикреплён файл с заданием"
+msgstr "Task file attached"
+
+msgid "Заявка создана"
+msgstr "Order created"
+
+msgid "Логин"
+msgstr "Login"
+
+msgid "Отображаемое имя"
+msgstr "Display name"
+
+msgid "Пароль"
+msgstr "Password"
+
+msgid "Введите учётные данные для продолжения"
+msgstr "Enter credentials to continue"
+
+msgid "Заполните данные для регистрации заказчика"
+msgstr "Fill registration data"
+
+msgid "Реферальный код"
+msgstr "Referral code"
+
+msgid "бонус"
+msgstr "bonus"
+
+msgid "Политика конфиденциальности"
+msgstr "Privacy Policy"
+
+msgid "Я согласен на обработку персональных данных"
+msgstr "I consent to personal data processing"
+
+msgid "Аккаунт создан. Добро пожаловать"
+msgstr "Account created. Welcome"
+
+msgid "Логин уже занят"
+msgstr "Login already taken"
+
+msgid "Слишком много попыток"
+msgstr "Too many attempts"
+
+msgid "Администратор"
+msgstr "Administrator"
+
+msgid "Заказчик"
+msgstr "Customer"
+
+msgid "Исполнитель"
+msgstr "Executor"
+
+msgid "Сбор ставок"
+msgstr "Bidding"
+
+msgid "Назначена исполнителю"
+msgstr "Assigned"
+
+msgid "В работе"
+msgstr "In progress"
+
+msgid "Проверка исполнителем"
+msgstr "Executor review"
+
+msgid "Проверка админом"
+msgstr "Admin review"
+
+msgid "На проверке у заказчика"
+msgstr "Customer review"
+
+msgid "На правке"
+msgstr "Revision"
+
+msgid "Оспаривается"
+msgstr "Disputed"
+
+msgid "Завершена"
+msgstr "Completed"
+
+msgid "Отменена"
+msgstr "Cancelled"
+
+msgid "На проверке"
+msgstr "On review"
+
+msgid "Завершено"
+msgstr "Completed"
+
+msgid "Резерв Hold"
+msgstr "Hold reserved"
+
+msgid "Всего"
+msgstr "Total"
+
+msgid "Уведомления"
+msgstr "Notifications"
+
+msgid "Баланс"
+msgstr "Balance"
+
+msgid "Заморожено"
+msgstr "Held"
+
+msgid "Транзакции"
+msgstr "Transactions"
+
+msgid "Услуги"
+msgstr "Services"
+
+msgid "Все уведомления"
+msgstr "All notifications"
+
+msgid "Сортировка"
+msgstr "Sort by"
+
+msgid "По рейтингу"
+msgstr "Rating"
+
+msgid "По числу заказов"
+msgstr "Order count"
+
+msgid "По объёму выплат"
+msgstr "Payout amount"
+
+msgid "Только верифицированные"
+msgstr "Verified only"
+
+msgid "Принимают заказы"
+msgstr "Accepting orders"
+
+msgid "Применить"
+msgstr "Apply"
+
+msgid "Да"
+msgstr "Yes"
+
+msgid "Нет"
+msgstr "No"
+
+msgid "ОК"
+msgstr "OK"
+
+msgid "Отмена"
+msgstr "Cancel"
+
+msgid "Выберите"
+msgstr "Select"
+
+msgid "Загрузить"
+msgstr "Upload"
+
+msgid "Сохранить"
+msgstr "Save"
+
+msgid "Удалить"
+msgstr "Delete"
+
+msgid "Изменить"
+msgstr "Edit"
+
+msgid "Подтверждение"
+msgstr "Confirm"
+
+msgid "Вы уверены?"
+msgstr "Are you sure?"
+
+msgid "Действие необратимо"
+msgstr "Action is irreversible"
+
+msgid "Ошибка"
+msgstr "Error"
+
+msgid "Успех"
+msgstr "Success"
+
+msgid "Инфо"
+msgstr "Info"
+
+msgid "Предупреждение"
+msgstr "Warning"
+
+msgid "Ничего не найдено"
+msgstr "Nothing found"
+
+msgid "Попробуйте позже"
+msgstr "Try again later"
+
+msgid "Загрузка..."
+msgstr "Loading..."
+
+msgid "Сохранено"
+msgstr "Saved"
+
+msgid "Изменения сохранены"
+msgstr "Changes saved"
+
+msgid "Войти"
+msgstr "Login"
+
+msgid "Создать аккаунт"
+msgstr "Create account"
+
+msgid "Уже зарегистрированы?"
+msgstr "Already registered?"
+
+msgid "Нет аккаунта?"
+msgstr "No account?"
+
+msgid "Вход в систему"
+msgstr "Login to system"
+
+msgid "Заполните данные для регистрации заказчика"
+msgstr "Fill customer registration data"
